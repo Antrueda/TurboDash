@@ -1,0 +1,854 @@
+import { GEAR_SHIFT_DURATION } from './driverArmSystem.ts';
+import { KART_PRESETS, sampleTrackAtS } from './tracks.ts';
+import type {
+  AccessibilitySettings,
+  InputState,
+  ItemType,
+  KartPreset,
+  KartSimState,
+  RaceState,
+  SpeedClass,
+  TrackDef,
+  WeatherCondition,
+  WeatherMode,
+} from './types.ts';
+import {
+  getWeatherBannerText,
+  getWeatherPhysics,
+  resolveWeatherAtTime,
+} from './weather.ts';
+
+export interface SpeedParams {
+  maxSpeed: number;
+  accel: number;
+  boostBonus: number;
+  aiBaseSpeed: number;
+}
+
+export function getSpeedParams(speedClass: SpeedClass): SpeedParams {
+  switch (speedClass) {
+    case '50cc':
+      return { maxSpeed: 33, accel: 27, boostBonus: 14, aiBaseSpeed: 30.5 };
+    case '100cc':
+      return { maxSpeed: 41, accel: 33, boostBonus: 16, aiBaseSpeed: 38.5 };
+    case '150cc':
+      return { maxSpeed: 49, accel: 39, boostBonus: 18, aiBaseSpeed: 46.5 };
+  }
+}
+
+export interface HumanSlotDef {
+  slot: number;
+  presetIndex: number;
+  name?: string;
+}
+
+export interface PlayerSlotInput {
+  input: InputState;
+  smartSteering?: boolean;
+  autoAccelerate?: boolean;
+}
+
+export function createInitialRaceState(
+  track: TrackDef,
+  playerPresetOrSlots: number | HumanSlotDef[],
+  presets: KartPreset[] = KART_PRESETS,
+  weatherModeOverride?: WeatherMode,
+): RaceState {
+  const weatherMode: WeatherMode = weatherModeOverride ?? track.defaultWeather ?? 'dynamic';
+  const initialWeather = resolveWeatherAtTime(weatherMode, track.id, 0, track.chaosLevel);
+  const initialWeatherPhys = getWeatherPhysics(
+    initialWeather.rainIntensity,
+    initialWeather.fogIntensity,
+  );
+  const totalKarts = 4;
+  const humanSlots: HumanSlotDef[] = Array.isArray(playerPresetOrSlots)
+    ? playerPresetOrSlots.slice(0, totalKarts)
+    : [{ slot: 0, presetIndex: playerPresetOrSlots }];
+
+  const usedPresets = new Set<number>(humanSlots.map((h) => h.presetIndex));
+  const aiPresets: number[] = [];
+  for (let i = 0; i < presets.length; i++) {
+    if (!usedPresets.has(i)) aiPresets.push(i);
+  }
+
+  const slotsOrder: Array<{ presetIdx: number; playerSlot: number | null; customName?: string }> = [];
+  const aiNeeded = Math.max(0, totalKarts - humanSlots.length);
+  for (let a = 0; a < aiNeeded; a++) {
+    slotsOrder.push({
+      presetIdx: aiPresets[a] ?? (a % presets.length),
+      playerSlot: null,
+    });
+  }
+  humanSlots.forEach((h) => {
+    slotsOrder.push({
+      presetIdx: h.presetIndex,
+      playerSlot: h.slot,
+      customName: h.name,
+    });
+  });
+
+  const karts: KartSimState[] = [];
+  for (let gridIdx = 0; gridIdx < slotsOrder.length; gridIdx++) {
+    const entry = slotsOrder[gridIdx];
+    const presetIdx = entry.presetIdx;
+    const preset = presets[presetIdx] ?? presets[0];
+    const isPlayer = entry.playerSlot !== null;
+    const startS = 16 - gridIdx * 4.2;
+    const startLat = gridIdx % 2 === 0 ? -2.3 : 2.3;
+    const sample = sampleTrackAtS(track, startS);
+    const displayName = entry.customName
+      ? entry.customName
+      : isPlayer
+      ? humanSlots.length > 1
+        ? `J${(entry.playerSlot ?? 0) + 1} · ${preset.driverName}`
+        : `${preset.driverName} (Tú)`
+      : preset.driverName;
+
+    karts.push({
+      id: isPlayer ? `player-${entry.playerSlot}` : `ai-${gridIdx}`,
+      name: displayName,
+      isPlayer,
+      playerSlot: entry.playerSlot,
+      presetIndex: presetIdx,
+      s: startS,
+      lateral: startLat,
+      heading: 0,
+      speed: 0,
+      jumpY: 0,
+      jumpVy: 0,
+      airborne: false,
+      airTrickDone: false,
+      lap: 1,
+      maxProgress: startS / track.totalLength,
+      finished: false,
+      finishTime: 0,
+      lapStartTime: 0,
+      bestLapTime: null,
+      rank: gridIdx + 1,
+      boostTimer: 0,
+      starTimer: 0,
+      driftDir: 0,
+      driftCharge: 0,
+      visualTilt: 0,
+      visualPitch: 0,
+      visualSteer: 0,
+      wheelSpin: 0,
+      smartAssistActive: false,
+      item: 'none',
+      itemCharges: 0,
+      aiLaneTarget: startLat,
+      aiLaneTimer: 1 + gridIdx * 0.7,
+      aiSkill: 0.96 + gridIdx * 0.03,
+      worldX: sample.x + sample.rx * startLat,
+      worldY: sample.y + sample.ry * startLat,
+      worldZ: sample.z + sample.rz * startLat,
+      boostCount: 0,
+      hitSpinTimer: 0,
+      hitSlowTimer: 0,
+      hitSpinDir: 1,
+      wallScrapeTimer: 0,
+      impactStaggerTimer: 0,
+      impactIntensity: 0,
+      gear: 1,
+      gearShiftTimer: 0,
+      gearShiftDir: 1,
+      impactSide: 0,
+    });
+  }
+
+  return {
+    track,
+    karts,
+    itemBoxes: track.itemBoxes.map((b) => ({
+      id: b.id,
+      s: b.s,
+      lateral: b.lateral,
+      cooldown: 0,
+    })),
+    countdown: 3.0,
+    raceTime: 0,
+    finished: false,
+    bannerText: '',
+    bannerTimer: 0,
+    weatherMode,
+    weather: initialWeather.condition,
+    rainIntensity: initialWeather.rainIntensity,
+    fogIntensity: initialWeather.fogIntensity,
+    gripFactor: initialWeatherPhys.gripFactor,
+  };
+}
+
+function wrapDeltaS(a: number, b: number, len: number): number {
+  let d = a - b;
+  if (d > len * 0.5) d -= len;
+  if (d < -len * 0.5) d += len;
+  return d;
+}
+
+function rollRandomItem(rank: number): { item: ItemType; charges: number } {
+  const r = Math.random();
+  if (rank >= 3) {
+    if (r < 0.4) return { item: 'star', charges: 1 };
+    if (r < 0.75) return { item: 'triple_boost', charges: 3 };
+    return { item: 'turbo', charges: 1 };
+  }
+  if (r < 0.2) return { item: 'star', charges: 1 };
+  if (r < 0.55) return { item: 'triple_boost', charges: 3 };
+  return { item: 'turbo', charges: 1 };
+}
+
+export function triggerKartItem(kart: KartSimState): { activated: ItemType | null } {
+  if (kart.item === 'none' || kart.itemCharges <= 0) {
+    return { activated: null };
+  }
+  const used = kart.item;
+  if (used === 'turbo') {
+    kart.boostTimer = Math.max(kart.boostTimer, 2.2);
+    kart.boostCount += 1;
+    kart.itemCharges -= 1;
+    kart.gearShiftDir = 1;
+    kart.gearShiftTimer = GEAR_SHIFT_DURATION;
+  } else if (used === 'triple_boost') {
+    kart.boostTimer = Math.max(kart.boostTimer, 1.35);
+    kart.boostCount += 1;
+    kart.itemCharges -= 1;
+    kart.gearShiftDir = 1;
+    kart.gearShiftTimer = GEAR_SHIFT_DURATION;
+  } else if (used === 'star') {
+    kart.starTimer = Math.max(kart.starTimer, 5.0);
+    kart.boostTimer = Math.max(kart.boostTimer, 5.0);
+    kart.boostCount += 1;
+    kart.itemCharges -= 1;
+    kart.gearShiftDir = 1;
+    kart.gearShiftTimer = GEAR_SHIFT_DURATION;
+  }
+  if (kart.itemCharges <= 0) {
+    kart.item = 'none';
+    kart.itemCharges = 0;
+  }
+  return { activated: used };
+}
+
+export interface StepEvents {
+  playerBoosted: boolean;
+  playerJumped: boolean;
+  playerLanded: boolean;
+  playerHitHazard: boolean;
+  playerHitWall: number;
+  playerPickedItem: ItemType | null;
+  playerUsedItem: ItemType | null;
+  playerLapCompleted: number | null;
+  playerFinished: boolean;
+  countdownTick: number | null;
+  weatherChanged: WeatherCondition | null;
+}
+
+function isSingleInput(
+  val: InputState | Record<number, PlayerSlotInput>,
+): val is InputState {
+  return 'steer' in val && 'throttle' in val;
+}
+
+export function stepRaceSimulation(
+  state: RaceState,
+  playerInputOrMap: InputState | Record<number, PlayerSlotInput>,
+  settings: AccessibilitySettings,
+  dtRaw: number,
+  ambientDemo = false,
+): StepEvents {
+  const dt = Math.min(Math.max(dtRaw, 0), 0.05);
+  const events: StepEvents = {
+    playerBoosted: false,
+    playerJumped: false,
+    playerLanded: false,
+    playerHitHazard: false,
+    playerHitWall: 0,
+    playerPickedItem: null,
+    playerUsedItem: null,
+    playerLapCompleted: null,
+    playerFinished: false,
+    countdownTick: null,
+    weatherChanged: null,
+  };
+
+  if (dt <= 0) return events;
+
+  const inputMap: Record<number, PlayerSlotInput> = isSingleInput(playerInputOrMap)
+    ? { 0: { input: playerInputOrMap } }
+    : playerInputOrMap;
+
+  const track = state.track;
+  const speedParams = getSpeedParams(settings.speedClass);
+  const safeHalfWidth = track.halfWidth - 1.15;
+
+  if (state.bannerTimer > 0) {
+    state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+    if (state.bannerTimer === 0) state.bannerText = '';
+  }
+
+  if (!ambientDemo && state.countdown > 0) {
+    const countdownDt = Math.min(Math.max(dtRaw, 0), 0.25);
+    const prevInt = Math.ceil(state.countdown);
+    state.countdown = Math.max(0, state.countdown - countdownDt);
+    const nextInt = Math.ceil(state.countdown);
+    if (nextInt !== prevInt) {
+      events.countdownTick = nextInt;
+      if (nextInt === 0) {
+        state.bannerText = '¡YA!';
+        state.bannerTimer = 1.1;
+      }
+    }
+    for (const kart of state.karts) {
+      const sample = sampleTrackAtS(track, kart.s);
+      kart.worldX = sample.x + sample.rx * kart.lateral;
+      kart.worldY = sample.y + sample.ry * kart.lateral;
+      kart.worldZ = sample.z + sample.rz * kart.lateral;
+    }
+    return events;
+  }
+
+  if (!ambientDemo) {
+    state.raceTime += dt;
+  }
+
+  const resolvedWeather = resolveWeatherAtTime(
+    state.weatherMode,
+    track.id,
+    ambientDemo ? 0 : state.raceTime,
+    track.chaosLevel,
+  );
+  if (!ambientDemo && resolvedWeather.condition !== state.weather && state.raceTime > 1.0) {
+    events.weatherChanged = resolvedWeather.condition;
+    if (state.bannerTimer <= 0) {
+      state.bannerText = getWeatherBannerText(resolvedWeather.condition);
+      state.bannerTimer = 2.4;
+    }
+  }
+  state.weather = resolvedWeather.condition;
+  state.rainIntensity = resolvedWeather.rainIntensity;
+  state.fogIntensity = resolvedWeather.fogIntensity;
+  const weatherPhys = getWeatherPhysics(state.rainIntensity, state.fogIntensity);
+  state.gripFactor = weatherPhys.gripFactor;
+
+  for (const box of state.itemBoxes) {
+    if (box.cooldown > 0) {
+      box.cooldown = Math.max(0, box.cooldown - dt);
+    }
+  }
+
+  const primaryPlayer =
+    state.karts.find((k) => k.playerSlot === 0) ?? state.karts.find((k) => k.isPlayer);
+
+  if (!ambientDemo) {
+    for (const kart of state.karts) {
+      if (kart.playerSlot === null || kart.finished) continue;
+      const slotEntry = inputMap[kart.playerSlot];
+      if (slotEntry?.input.useItemPressed) {
+        const { activated } = triggerKartItem(kart);
+        if (activated && kart === primaryPlayer) {
+          events.playerUsedItem = activated;
+          events.playerBoosted = true;
+        }
+      }
+    }
+  }
+
+  for (const kart of state.karts) {
+    const sample = sampleTrackAtS(track, kart.s);
+
+    let steerInput = 0;
+    let throttleOn = false;
+    let brakeOn = false;
+    let driftHeld = false;
+    let jumpTrigger = false;
+
+    const slotEntry = kart.playerSlot !== null ? inputMap[kart.playerSlot] : undefined;
+    const useAiDriver = ambientDemo || !kart.isPlayer || kart.finished || !slotEntry;
+    const kartSmartSteering = slotEntry?.smartSteering ?? settings.smartSteering;
+    const kartAutoAccel = slotEntry?.autoAccelerate ?? settings.autoAccelerate;
+
+    if (!useAiDriver && slotEntry) {
+      const pIn = slotEntry.input;
+      steerInput = Math.max(-1, Math.min(1, pIn.steer));
+      throttleOn = kartAutoAccel ? !pIn.brake : pIn.throttle;
+      brakeOn = pIn.brake;
+      driftHeld = pIn.drift;
+      jumpTrigger = pIn.jumpPressed;
+    } else {
+      kart.aiLaneTimer -= dt;
+      if (kart.aiLaneTimer <= 0) {
+        kart.aiLaneTimer = 1.8 + Math.random() * 2.2;
+        kart.aiLaneTarget = (Math.random() * 2 - 1) * (safeHalfWidth * 0.65);
+      }
+      const lookSample = sampleTrackAtS(track, (kart.s + 14) % track.totalLength);
+      const lookKappa = (lookSample.curvature * 90) / Math.max(100, track.totalLength);
+      const lateralError = kart.aiLaneTarget - kart.lateral;
+      const desiredHeading = Math.max(-0.52, Math.min(0.52, lateralError * 0.16));
+      const headingErr = desiredHeading - kart.heading;
+      const curveFeedforward = lookKappa * kart.speed * 0.52;
+      steerInput = Math.max(-1, Math.min(1, headingErr * 2.6 + curveFeedforward));
+      throttleOn = true;
+
+      if (!ambientDemo && kart.item !== 'none' && Math.random() < dt * 0.45) {
+        triggerKartItem(kart);
+      }
+    }
+
+    // Manual Jump / Hop & Mid-air Trick
+    if (jumpTrigger) {
+      if (!kart.airborne && kart.jumpY <= 0.05) {
+        kart.jumpVy = 7.4;
+        kart.airborne = true;
+        kart.airTrickDone = false;
+        if (kart.isPlayer && !ambientDemo) events.playerJumped = true;
+      } else if (kart.airborne && kart.jumpY > 0.7 && !kart.airTrickDone) {
+        kart.airTrickDone = true;
+        kart.boostTimer = Math.max(kart.boostTimer, 1.0);
+        kart.boostCount += 1;
+        if (kart.isPlayer && !ambientDemo) events.playerBoosted = true;
+      }
+    }
+
+    // Drift & Mini-Turbo mechanics (only while grounded)
+    if (!useAiDriver && !kart.airborne && driftHeld && kart.speed > speedParams.maxSpeed * 0.45 && Math.abs(steerInput) > 0.15) {
+      if (kart.driftDir === 0) {
+        kart.driftDir = steerInput > 0 ? 1 : -1;
+      }
+      kart.driftCharge = Math.min(
+        2.0,
+        kart.driftCharge + dt * 1.15 * weatherPhys.driftChargeMult,
+      );
+    } else if (!kart.airborne) {
+      if (kart.driftDir !== 0 && kart.driftCharge >= 0.75) {
+        kart.boostTimer = Math.max(kart.boostTimer, kart.driftCharge >= 1.6 ? 1.4 : 0.85);
+        kart.boostCount += 1;
+        if (kart.isPlayer) events.playerBoosted = true;
+      }
+      kart.driftDir = 0;
+      kart.driftCharge = 0;
+    }
+
+    if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
+    if (kart.starTimer > 0) kart.starTimer = Math.max(0, kart.starTimer - dt);
+    if (kart.hitSpinTimer > 0) kart.hitSpinTimer = Math.max(0, kart.hitSpinTimer - dt);
+    if (kart.hitSlowTimer > 0) kart.hitSlowTimer = Math.max(0, kart.hitSlowTimer - dt);
+    if (kart.wallScrapeTimer > 0) kart.wallScrapeTimer = Math.max(0, kart.wallScrapeTimer - dt);
+    if (kart.impactStaggerTimer > 0) {
+      kart.impactStaggerTimer = Math.max(0, kart.impactStaggerTimer - dt);
+      if (kart.impactStaggerTimer === 0) {
+        kart.impactIntensity = 0;
+      } else {
+        kart.impactIntensity = Math.max(0, kart.impactIntensity * Math.exp(-2.4 * dt));
+      }
+    }
+    if (kart.gearShiftTimer > 0) kart.gearShiftTimer = Math.max(0, kart.gearShiftTimer - dt);
+    if (kart.hitSpinTimer <= 0 && kart.wallScrapeTimer <= 0 && kart.impactStaggerTimer <= 0) {
+      kart.impactSide = 0;
+    }
+
+    let topSpeed = kart.isPlayer
+      ? speedParams.maxSpeed
+      : speedParams.aiBaseSpeed * kart.aiSkill;
+
+    if (!kart.isPlayer && primaryPlayer && !ambientDemo) {
+      const playerTotal = (primaryPlayer.lap - 1) * track.totalLength + primaryPlayer.s;
+      const aiTotal = (kart.lap - 1) * track.totalLength + kart.s;
+      const gap = playerTotal - aiTotal;
+      if (gap > 24) topSpeed *= 1.11;
+      else if (gap < -50) topSpeed *= 0.93;
+    }
+
+    if (ambientDemo) topSpeed = 28;
+    if (kart.boostTimer > 0) topSpeed += speedParams.boostBonus;
+
+    if (kart.hitSlowTimer > 0 && kart.starTimer <= 0) {
+      // Progressive deceleration curve instead of stopping the kart cold
+      const hitFloor = Math.max(10, topSpeed * 0.45);
+      if (kart.speed > hitFloor) {
+        kart.speed = Math.max(hitFloor, kart.speed * Math.exp(-1.75 * dt));
+      } else if (throttleOn) {
+        kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * weatherPhys.accelMult * dt);
+      }
+    } else if (kart.boostTimer > 0) {
+      kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 2.2 * dt);
+    } else if (throttleOn) {
+      if (kart.speed < topSpeed) {
+        kart.speed = Math.min(
+          topSpeed,
+          kart.speed + speedParams.accel * weatherPhys.accelMult * dt,
+        );
+      } else {
+        kart.speed = Math.max(topSpeed, kart.speed - speedParams.accel * 0.65 * dt);
+      }
+    } else if (brakeOn) {
+      kart.speed = Math.max(
+        -8,
+        kart.speed - speedParams.accel * 1.6 * weatherPhys.brakeMult * dt,
+      );
+    } else {
+      kart.speed *= Math.exp(-1.8 * weatherPhys.brakeMult * dt);
+      if (Math.abs(kart.speed) < 0.05) kart.speed = 0;
+    }
+
+    // Automatic 5-speed gear state with hysteresis for crisp shift animations
+    const speedRatio = Math.abs(kart.speed) / Math.max(1, speedParams.maxSpeed);
+    const upThresholds = [0, 0.22, 0.44, 0.68, 0.9];
+    let targetGear = kart.gear;
+    if (kart.gear < 5 && speedRatio >= upThresholds[kart.gear]) {
+      targetGear = kart.gear + 1;
+    } else if (kart.gear > 1 && speedRatio < upThresholds[kart.gear - 1] - 0.06) {
+      targetGear = kart.gear - 1;
+    }
+    if (targetGear !== kart.gear) {
+      kart.gearShiftDir = targetGear > kart.gear ? 1 : -1;
+      kart.gear = targetGear;
+      if (!ambientDemo && kart.gearShiftTimer <= 0.08 && Math.abs(kart.speed) > 4) {
+        kart.gearShiftTimer = GEAR_SHIFT_DURATION;
+      }
+    }
+
+    const turnRate = (kart.driftDir !== 0 ? 2.45 : 1.95) * (0.82 + 0.18 * weatherPhys.gripFactor);
+    const speedFactor = Math.min(1, Math.abs(kart.speed) / 10);
+    const effectiveTurn =
+      kart.driftDir !== 0
+        ? (kart.driftDir * 0.65 + steerInput * 0.55) * turnRate
+        : steerInput * turnRate;
+
+    kart.heading += effectiveTurn * speedFactor * dt;
+
+    // True world-space straight-line inertia: as the track curves by kappa*ds,
+    // an unsteered kart keeps going straight in world space and drifts outward!
+    const kappa = (sample.curvature * 90) / Math.max(100, track.totalLength);
+    const trackTurnAngle = Math.cos(kart.heading) * kart.speed * dt * kappa;
+    kart.heading -= trackTurnAngle * 0.92;
+
+    kart.smartAssistActive = false;
+    if (!useAiDriver && kartSmartSteering) {
+      const edgeRatio = Math.abs(kart.lateral) / safeHalfWidth;
+      const nearEdge = edgeRatio > 0.8;
+      const pushingOut =
+        (kart.lateral > 0 && kart.heading > 0.03) ||
+        (kart.lateral < 0 && kart.heading < -0.03);
+
+      // Only assist right near the outer guard rail when actively drifting off-track
+      if (nearEdge && pushingOut) {
+        kart.smartAssistActive = true;
+        const inwardTargetHeading = Math.max(-0.34, Math.min(0.34, -kart.lateral * 0.06));
+        kart.heading += (inwardTargetHeading - kart.heading) * Math.min(1, 4.6 * dt);
+      }
+    }
+
+    const maxHeading = kartSmartSteering && !useAiDriver ? 0.96 : 1.15;
+    kart.heading = Math.max(-maxHeading, Math.min(maxHeading, kart.heading));
+
+    const ds = Math.cos(kart.heading) * kart.speed * dt;
+    // Wet / low-grip track induces outward lateral slide under cornering load
+    const cornerLoad = !kart.airborne ? steerInput + kart.driftDir * 0.65 : 0;
+    const assistSlipScale = kartSmartSteering && !useAiDriver ? 0.45 : 1.0;
+    const wetSlipLat =
+      -cornerLoad * weatherPhys.lateralSlip * speedFactor * assistSlipScale * 6.5 * dt;
+    const dLat = Math.sin(kart.heading) * kart.speed * dt + wetSlipLat;
+
+    const prevS = kart.s;
+    kart.s = ((kart.s + ds) % track.totalLength + track.totalLength) % track.totalLength;
+    kart.lateral += dLat;
+
+    // Momentum penalty wall collision: scales speed bleed & camera stagger by impact angle & speed (never a hard stop)
+    const hitRightWall = kart.lateral > safeHalfWidth;
+    const hitLeftWall = kart.lateral < -safeHalfWidth;
+    if (hitRightWall || hitLeftWall) {
+      kart.lateral = hitRightWall ? safeHalfWidth : -safeHalfWidth;
+      const wallSign = hitRightWall ? 1 : -1;
+      const intoWallHeading = wallSign * kart.heading;
+
+      if (intoWallHeading > 0.04 && kart.speed > 5) {
+        const sinAngle = Math.sin(Math.min(Math.PI * 0.48, intoWallHeading));
+        const speedNorm = Math.min(1.4, Math.max(0.25, Math.abs(kart.speed) / 36));
+        const impactStrength = Math.min(
+          1,
+          Math.max(0.08, sinAngle * 1.15 * (0.45 + 0.55 * speedNorm)),
+        );
+
+        if (kart.wallScrapeTimer <= 0.08) {
+          const penaltyFraction = Math.min(
+            0.42,
+            0.035 + sinAngle * 0.34 * (0.55 + 0.45 * speedNorm),
+          );
+          const minRollingSpeed = Math.min(kart.speed, Math.max(12, kart.speed * 0.52));
+          kart.speed = Math.max(minRollingSpeed, kart.speed * (1 - penaltyFraction));
+
+          if (kart === primaryPlayer && !ambientDemo) {
+            events.playerHitWall = Math.max(events.playerHitWall, impactStrength);
+          }
+        }
+
+        kart.wallScrapeTimer = Math.max(kart.wallScrapeTimer, 0.16 + impactStrength * 0.2);
+        kart.impactStaggerTimer = Math.max(kart.impactStaggerTimer, 0.22 + impactStrength * 0.36);
+        kart.impactIntensity = Math.max(kart.impactIntensity, impactStrength);
+        kart.impactSide = wallSign;
+
+        const deflect = Math.min(0.22, 0.04 + sinAngle * 0.16);
+        kart.heading =
+          wallSign > 0
+            ? Math.min(kart.heading * 0.38, 0.05) - deflect
+            : Math.max(kart.heading * 0.38, -0.05) + deflect;
+      }
+
+      kart.speed *= Math.exp(-(0.45 + 0.9 * Math.abs(kart.heading)) * dt);
+    }
+
+    // Jump Ramps & Vertical Gravity Physics
+    let rampFloorY = 0;
+    let onRampSlope = false;
+    for (const ramp of track.ramps) {
+      const prevRelS = wrapDeltaS(prevS, ramp.s, track.totalLength);
+      const relS = wrapDeltaS(kart.s, ramp.s, track.totalLength);
+      const halfLen = ramp.length * 0.5;
+      const distLat = Math.abs(kart.lateral - ramp.lateral);
+      const inWidth = distLat <= ramp.width * 0.58;
+      const onRampNow = Math.abs(relS) <= halfLen && inWidth;
+      const crossedLip =
+        inWidth && prevRelS >= -halfLen && prevRelS <= halfLen && relS > halfLen && relS < halfLen + 3.5;
+
+      if (onRampNow) {
+        const progress = (relS + halfLen) / ramp.length;
+        rampFloorY = Math.max(rampFloorY, progress * ramp.height);
+        onRampSlope = true;
+
+        if (progress > 0.72 && kart.speed > 12 && kart.jumpVy < 6.0) {
+          kart.jumpVy = Math.max(10.5, kart.speed * 0.36);
+          kart.airborne = true;
+          kart.airTrickDone = false;
+          if (kart.isPlayer && !ambientDemo) {
+            events.playerJumped = true;
+            events.playerBoosted = true;
+          }
+          kart.boostTimer = Math.max(kart.boostTimer, 0.75);
+        }
+      } else if (crossedLip && !kart.airborne && kart.speed > 12) {
+        kart.jumpY = Math.max(kart.jumpY, ramp.height);
+        kart.jumpVy = Math.max(10.5, kart.speed * 0.36);
+        kart.airborne = true;
+        kart.airTrickDone = false;
+        if (kart.isPlayer && !ambientDemo) {
+          events.playerJumped = true;
+          events.playerBoosted = true;
+        }
+        kart.boostTimer = Math.max(kart.boostTimer, 0.75);
+      }
+    }
+
+    if (kart.airborne || kart.jumpY > rampFloorY) {
+      kart.jumpVy -= 26.0 * dt;
+      kart.jumpY += kart.jumpVy * dt;
+      if (kart.jumpY <= rampFloorY) {
+        kart.jumpY = rampFloorY;
+        if (kart.airborne && kart.jumpVy < -4.0 && kart.isPlayer && !ambientDemo) {
+          events.playerLanded = true;
+        }
+        kart.jumpVy = 0;
+        kart.airborne = false;
+        kart.airTrickDone = false;
+      }
+    } else {
+      kart.jumpY = rampFloorY;
+    }
+
+    // Visual pitch (nose-up on ramp or upward jump, gently nose-down on fall)
+    const targetPitch = onRampSlope
+      ? -0.22
+      : kart.airborne
+      ? Math.max(-0.34, Math.min(0.28, -kart.jumpVy * 0.025))
+      : 0;
+    kart.visualPitch += (targetPitch - kart.visualPitch) * Math.min(1, 10 * dt);
+
+    kart.wheelSpin += kart.speed * dt * 1.15;
+    const assistVisualTurn =
+      kart.smartAssistActive && Math.abs(steerInput) < 0.1
+        ? Math.max(-0.45, Math.min(0.45, -kart.lateral * 0.08 - sample.curvature * 14))
+        : 0;
+    const targetSteer = Math.max(-0.52, Math.min(0.52, steerInput * 0.5 + assistVisualTurn));
+    kart.visualSteer += (targetSteer - kart.visualSteer) * Math.min(1, 12 * dt);
+    const targetTilt = -(steerInput * 0.16 + kart.driftDir * 0.12);
+    kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 10 * dt);
+
+    // Check boost pads (only when close to track surface)
+    if (kart.jumpY < 0.75) {
+      for (const pad of track.boostPads) {
+        const distS = Math.abs(wrapDeltaS(kart.s, pad.s, track.totalLength));
+        const distLat = Math.abs(kart.lateral - pad.lateral);
+        if (distS < pad.length * 0.5 && distLat < pad.width * 0.55) {
+          if (kart.boostTimer < 0.7) {
+            kart.boostCount += 1;
+            kart.gearShiftDir = 1;
+            kart.gearShiftTimer = GEAR_SHIFT_DURATION;
+            if (kart.isPlayer && !ambientDemo) {
+              events.playerBoosted = true;
+            }
+          }
+          kart.boostTimer = Math.max(kart.boostTimer, 1.15);
+        }
+      }
+    }
+
+    // Check chaos hazard bumpers (progressive spin-out + slowdown instead of instant stop)
+    if (!ambientDemo && !kart.finished && kart.jumpY < 1.35 && track.hazards.length > 0) {
+      for (const hz of track.hazards) {
+        const distS = Math.abs(wrapDeltaS(kart.s, hz.s, track.totalLength));
+        const dLat = kart.lateral - hz.lateral;
+        const distLat = Math.abs(dLat);
+        if (distS < hz.radius + 0.8 && distLat < hz.radius + 0.8) {
+          if (kart.starTimer <= 0 && kart.hitSpinTimer <= 0.15) {
+            const pushDir = dLat >= 0 ? 1 : -1;
+            kart.lateral = Math.max(
+              -safeHalfWidth,
+              Math.min(safeHalfWidth, hz.lateral + pushDir * (hz.radius + 1.15)),
+            );
+            kart.hitSpinTimer = 0.85;
+            kart.hitSlowTimer = 0.8;
+            kart.hitSpinDir = pushDir;
+            kart.impactSide = -pushDir;
+            kart.impactStaggerTimer = Math.max(kart.impactStaggerTimer, 0.55);
+            kart.impactIntensity = Math.max(kart.impactIntensity, 0.85);
+            if (!kart.airborne) {
+              kart.jumpVy = 3.4;
+              kart.airborne = true;
+            }
+            if (kart === primaryPlayer) {
+              events.playerHitHazard = true;
+            }
+          }
+        }
+      }
+    }
+
+    // Check item boxes
+    if (!ambientDemo && !kart.finished && kart.jumpY < 2.2) {
+      for (const box of state.itemBoxes) {
+        if (box.cooldown > 0) continue;
+        const distS = Math.abs(wrapDeltaS(kart.s, box.s, track.totalLength));
+        const distLat = Math.abs(kart.lateral - box.lateral);
+        if (distS < 2.2 && distLat < 2.1) {
+          box.cooldown = 4.0;
+          if (kart.item === 'none') {
+            const rolled = rollRandomItem(kart.rank);
+            kart.item = rolled.item;
+            kart.itemCharges = rolled.charges;
+            if (kart.isPlayer) {
+              events.playerPickedItem = rolled.item;
+            }
+          }
+        }
+      }
+    }
+
+    // Lap progression tracking
+    if (!ambientDemo && !kart.finished) {
+      const progress = kart.s / track.totalLength;
+      if (progress > kart.maxProgress && progress - kart.maxProgress < 0.35) {
+        kart.maxProgress = progress;
+      }
+      const crossedLine = prevS > track.totalLength * 0.75 && kart.s < track.totalLength * 0.25;
+      if (crossedLine && kart.maxProgress >= 0.65) {
+        const lapTime = state.raceTime - kart.lapStartTime;
+        if (kart.bestLapTime === null || lapTime < kart.bestLapTime) {
+          kart.bestLapTime = lapTime;
+        }
+        kart.lapStartTime = state.raceTime;
+        kart.maxProgress = progress;
+
+        if (kart.lap >= track.totalLaps) {
+          kart.finished = true;
+          kart.finishTime = state.raceTime;
+          const allHumansFinished = state.karts
+            .filter((k) => k.isPlayer)
+            .every((k) => k.finished);
+          if (allHumansFinished) {
+            state.finished = true;
+          }
+          if (kart === primaryPlayer) {
+            events.playerFinished = true;
+          } else if (kart.isPlayer && !state.finished) {
+            state.bannerText = `¡${kart.name} cruzó la meta!`;
+            state.bannerTimer = 2.0;
+          }
+        } else {
+          kart.lap += 1;
+          if (kart === primaryPlayer) {
+            events.playerLapCompleted = kart.lap;
+            state.bannerText =
+              kart.lap === track.totalLaps ? '¡ÚLTIMA VUELTA!' : `VUELTA ${kart.lap} / ${track.totalLaps}`;
+            state.bannerTimer = 2.0;
+          }
+        }
+      }
+    }
+
+    // Update world coordinates including jumpY offset along track Up
+    const updatedSample = sampleTrackAtS(track, kart.s);
+    kart.worldX = updatedSample.x + updatedSample.rx * kart.lateral + updatedSample.ux * kart.jumpY;
+    kart.worldY = updatedSample.y + updatedSample.ry * kart.lateral + updatedSample.uy * kart.jumpY;
+    kart.worldZ = updatedSample.z + updatedSample.rz * kart.lateral + updatedSample.uz * kart.jumpY;
+  }
+
+  // Gentle kart-to-kart separation
+  for (let i = 0; i < state.karts.length; i++) {
+    for (let j = i + 1; j < state.karts.length; j++) {
+      const a = state.karts[i];
+      const b = state.karts[j];
+      if (Math.abs(a.jumpY - b.jumpY) > 1.8) continue;
+      const ds = wrapDeltaS(a.s, b.s, track.totalLength);
+      const dLat = a.lateral - b.lateral;
+      const distSq = ds * ds + dLat * dLat;
+      const minDist = 2.3;
+      if (distSq > 0.0001 && distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
+        const push = (minDist - dist) * 0.5;
+        const nLat = dLat / dist;
+        a.lateral = Math.max(-safeHalfWidth, Math.min(safeHalfWidth, a.lateral + nLat * push));
+        b.lateral = Math.max(-safeHalfWidth, Math.min(safeHalfWidth, b.lateral - nLat * push));
+
+        if (Math.abs(nLat) > 0.35 && Math.abs(a.speed - b.speed) > 3) {
+          a.wallScrapeTimer = Math.max(a.wallScrapeTimer, 0.14);
+          a.impactSide = nLat >= 0 ? -1 : 1;
+          a.impactStaggerTimer = Math.max(a.impactStaggerTimer, 0.22);
+          a.impactIntensity = Math.max(a.impactIntensity, 0.4);
+          b.wallScrapeTimer = Math.max(b.wallScrapeTimer, 0.14);
+          b.impactSide = nLat >= 0 ? 1 : -1;
+          b.impactStaggerTimer = Math.max(b.impactStaggerTimer, 0.22);
+          b.impactIntensity = Math.max(b.impactIntensity, 0.4);
+        }
+        if (a.starTimer > 0 && b.starTimer === 0 && b.hitSpinTimer <= 0.15) {
+          b.hitSpinTimer = 0.7;
+          b.hitSlowTimer = 0.7;
+          b.hitSpinDir = nLat >= 0 ? -1 : 1;
+          b.impactSide = nLat >= 0 ? 1 : -1;
+          b.impactStaggerTimer = Math.max(b.impactStaggerTimer, 0.5);
+          b.impactIntensity = Math.max(b.impactIntensity, 0.8);
+        }
+        if (b.starTimer > 0 && a.starTimer === 0 && a.hitSpinTimer <= 0.15) {
+          a.hitSpinTimer = 0.7;
+          a.hitSlowTimer = 0.7;
+          a.hitSpinDir = nLat >= 0 ? 1 : -1;
+          a.impactSide = nLat >= 0 ? -1 : 1;
+          a.impactStaggerTimer = Math.max(a.impactStaggerTimer, 0.5);
+          a.impactIntensity = Math.max(a.impactIntensity, 0.8);
+        }
+      }
+    }
+  }
+
+  const sorted = [...state.karts].sort((a, b) => {
+    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    const scoreA = a.lap * track.totalLength + a.s;
+    const scoreB = b.lap * track.totalLength + b.s;
+    return scoreB - scoreA;
+  });
+  sorted.forEach((k, idx) => {
+    k.rank = idx + 1;
+  });
+
+  return events;
+}

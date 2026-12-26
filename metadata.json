@@ -1,0 +1,6 @@
+{
+  "name": "Turbo Pista — Carreras Arcade Accesibles",
+  "description": "Juego de carreras arcade 3D con pistas estilo Hot Wheels, controles táctiles y asistencias de accesibilidad como Volante Inteligente y Auto-Aceleración.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
