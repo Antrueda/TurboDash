@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
+import { applyShallowWaterCaustics, type WaterCausticsController } from './waterCaustics';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
 import { chooseTerrainLodTier, getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight, type TerrainLodTier } from './terrain';
@@ -14,6 +15,7 @@ export interface TrackSceneObjects {
   boostMaterials: THREE.MeshStandardMaterial[];
   hazardMeshes: THREE.Group[];
   waterMaterial: THREE.MeshStandardMaterial | null;
+  updateWaterCaustics: (time: number) => void;
   coastalWater: Water | null;
   ferrisWheel: THREE.Group | null;
   deckMat: THREE.MeshPhysicalMaterial;
@@ -563,12 +565,14 @@ function buildBiomeScenery(
   beamMat: THREE.MeshBasicMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
   updateTerrainLod: (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => void;
+  updateWaterCaustics: (time: number) => void;
 } {
   const isNight = track.biome === 'starry_night';
   const samples = track.samples;
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
   const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
+  const waterCausticsControllers: WaterCausticsController[] = [];
 
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
     const cSq = minClearance * minClearance;
@@ -825,6 +829,8 @@ function buildBiomeScenery(
 
   let coastalWater: Water | null = null;
   if (!isNight) {
+    const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+    const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
     const seaGeo = new THREE.PlaneGeometry(250, 580);
     if (!isSoftwareGl) {
       // Water's built-in mirror camera recalculates the planar reflection
@@ -834,7 +840,7 @@ function buildBiomeScenery(
         textureWidth: reflectionResolution,
         textureHeight: reflectionResolution,
         clipBias: 0.003,
-        alpha: 0.98,
+        alpha: 0.9,
         waterNormals: waterSet.normalMap,
         sunDirection: new THREE.Vector3(-145, 58, -175).normalize(),
         sunColor: '#fff3d6',
@@ -846,10 +852,14 @@ function buildBiomeScenery(
       coastalWater.rotation.x = -Math.PI / 2;
       coastalWater.position.set(225, 0.085, 0);
       coastalWater.receiveShadow = true;
+      const waterShader = coastalWater.material as THREE.ShaderMaterial;
+      if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
+      if (waterShader.uniforms.alpha) waterShader.uniforms.alpha.value = 0.9;
+      waterShader.transparent = true;
+      waterShader.depthWrite = false;
 
       // Water performs an internal render for every active camera. Preserve
-      // the caller viewport/scissor around that pass so split-screen cameras
-      // do not overwrite each other's composer viewport or reflection target.
+      // the caller viewport/scissor around that pass so P1/P2 stay isolated.
       const renderWaterReflection = coastalWater.onBeforeRender.bind(coastalWater);
       coastalWater.onBeforeRender = (renderer, renderScene, renderCamera, geometry, material, renderGroup) => {
         const viewport = renderer.getViewport(new THREE.Vector4());
@@ -862,21 +872,44 @@ function buildBiomeScenery(
         renderer.setScissorTest(scissorTest);
       };
 
-      const waterShader = coastalWater.material as THREE.ShaderMaterial;
-      if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
       group.add(coastalWater);
       disposables.push(coastalWater);
     } else {
-      // Preserve the lightweight procedural sea on software renderers.
+      // Preserve a lightweight translucent sea on software renderers.
       seaGeo.rotateX(-Math.PI / 2);
-      const seaMesh = new THREE.Mesh(seaGeo, waterMat);
+      const fallbackSeaMat = waterMat.clone();
+      fallbackSeaMat.transparent = true;
+      fallbackSeaMat.opacity = 0.9;
+      fallbackSeaMat.depthWrite = false;
+      const seaMesh = new THREE.Mesh(seaGeo, fallbackSeaMat);
       seaMesh.position.set(225, 0.08, 0);
       group.add(seaMesh);
+      disposables.push(fallbackSeaMat);
     }
     disposables.push(seaGeo);
 
-    const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
-    const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
+    // A shallow sand seabed lets the coastal water reveal depth and gives
+    // the caustics a receiving surface below the transparent water plane.
+    const seaBedGeo = new THREE.PlaneGeometry(250, 580);
+    seaBedGeo.rotateX(-Math.PI / 2);
+    const seaBedMat = new THREE.MeshStandardMaterial({
+      map: sandSet.map,
+      normalMap: sandSet.normalMap,
+      roughnessMap: sandSet.roughnessMap,
+      normalScale: new THREE.Vector2(sandSet.normalScale, sandSet.normalScale),
+      color: '#a69a73',
+      roughness: 1,
+      metalness: 0,
+    });
+    waterCausticsControllers.push(
+      applyShallowWaterCaustics(seaBedMat, isTouchDevice ? 0.62 : 0.78),
+    );
+    const seaBedMesh = new THREE.Mesh(seaBedGeo, seaBedMat);
+    seaBedMesh.position.set(225, -0.42, 0);
+    seaBedMesh.receiveShadow = true;
+    group.add(seaBedMesh);
+    disposables.push(seaBedGeo, seaBedMat);
+
     const beachGeo = new THREE.PlaneGeometry(28, 580);
     beachGeo.rotateX(-Math.PI / 2);
     const beachMat = new THREE.MeshStandardMaterial({
@@ -888,6 +921,9 @@ function buildBiomeScenery(
       roughness: 1,
       metalness: 0,
     });
+    waterCausticsControllers.push(
+      applyShallowWaterCaustics(beachMat, isTouchDevice ? 0.48 : 0.62),
+    );
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
     beachMesh.position.set(106, 0.05, 0);
     beachMesh.receiveShadow = true;
@@ -1344,7 +1380,10 @@ function buildBiomeScenery(
   group.add(arch1, arch2);
   disposables.push(archRingGeo, archTrimGeo, archRingMat, archTrimMat);
 
-  return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod };
+  const updateWaterCaustics = (time: number) => {
+    waterCausticsControllers.forEach((controller) => controller.setTime(time));
+  };
+  return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod, updateWaterCaustics };
 }
 
 export function buildTrackAndEnvironment(
@@ -1365,6 +1404,7 @@ export function buildTrackAndEnvironment(
     beamMat,
     sunMat,
     updateTerrainLod,
+    updateWaterCaustics,
   } = buildBiomeScenery(
     track,
     group,
@@ -2010,6 +2050,7 @@ export function buildTrackAndEnvironment(
     beamMat,
     sunMat,
     updateTerrainLod,
+    updateWaterCaustics,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },
