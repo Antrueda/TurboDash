@@ -7,6 +7,8 @@ import {
   getRiverChannelTerrainHeight,
   getRiverMouthOpacity,
   getRiverWidthScale,
+  buildRiverBedGeometry,
+  buildRiverSurfaceGeometry,
   RIVER_BED_TARGET_Y,
 } from './riverGeometry';
 
@@ -19,7 +21,8 @@ const path = [
 test('river channel has a depressed bed and smooth outer banks', () => {
   assert.equal(getRiverChannelInfluence(0), 1);
   assert.ok(getRiverChannelInfluence(16) > 0);
-  assert.equal(getRiverChannelInfluence(30), 0);
+  assert.ok(getRiverChannelInfluence(30) > 0);
+  assert.equal(getRiverChannelInfluence(60), 0);
   assert.equal(getRiverChannelTerrainHeight(0, 0, 0), RIVER_BED_TARGET_Y);
   assert.ok(getRiverChannelTerrainHeight(0, 0, 16) < 0);
 });
@@ -56,11 +59,6 @@ test('river channel geometry builders return indexed buffer geometry', () => {
     new THREE.Vector3(0, 0, 10),
     new THREE.Vector3(20, 0, 0),
   ]);
-  const {
-    buildRiverBedGeometry,
-    buildRiverSurfaceGeometry,
-  } = require('./riverGeometry') as typeof import('./riverGeometry');
-
   const bed = buildRiverBedGeometry(curve, () => 0, 16);
   const surface = buildRiverSurfaceGeometry(curve, 16);
 
@@ -68,6 +66,10 @@ test('river channel geometry builders return indexed buffer geometry', () => {
   assert.equal(bed.attributes.color.itemSize, 4);
   assert.ok(surface.index && surface.attributes.position.count > 0);
   assert.equal(surface.attributes.color.itemSize, 4);
+  const bedNormals = bed.attributes.normal;
+  const surfaceNormals = surface.attributes.normal;
+  assert.ok(bedNormals.getY(0) > 0.9);
+  assert.ok(surfaceNormals.getY(0) > 0.9);
 
   bed.dispose();
   surface.dispose();
