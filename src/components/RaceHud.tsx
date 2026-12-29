@@ -343,6 +343,36 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <ArrowRight className="w-5 h-5" />
               <span className="text-[10px] font-bold">D</span>
             </button>
+            {!accessibility.autoAccelerate && (
+              <button
+                type="button"
+                aria-label="J1 Acelerar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.throttle = true;
+                }}
+                onPointerUp={() => { inputRef.current.throttle = false; }}
+                onPointerCancel={() => { inputRef.current.throttle = false; }}
+                onLostPointerCapture={() => { inputRef.current.throttle = false; }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white text-[10px] font-black shadow-lg touch-none"
+              >
+                GAS
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="J1 Frenar"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                inputRef.current.brake = true;
+              }}
+              onPointerUp={() => { inputRef.current.brake = false; }}
+              onPointerCancel={() => { inputRef.current.brake = false; }}
+              onLostPointerCapture={() => { inputRef.current.brake = false; }}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-900 active:bg-rose-600 border-2 border-slate-500 text-white text-[10px] font-bold shadow-lg touch-none"
+            >
+              Freno
+            </button>
             <button
               type="button"
               aria-label="J1 Saltar"
@@ -373,6 +403,36 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
           {/* P2 Controls (Right half) */}
           <div className="flex items-center gap-1.5 pointer-events-auto">
+            {!accessibility.autoAccelerate && (
+              <button
+                type="button"
+                aria-label="J2 Acelerar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  if (input2Ref) input2Ref.current.throttle = true;
+                }}
+                onPointerUp={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                onPointerCancel={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                onLostPointerCapture={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white text-[10px] font-black shadow-lg touch-none"
+              >
+                GAS
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="J2 Frenar"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                if (input2Ref) input2Ref.current.brake = true;
+              }}
+              onPointerUp={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              onPointerCancel={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              onLostPointerCapture={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-900 active:bg-rose-600 border-2 border-slate-500 text-white text-[10px] font-bold shadow-lg touch-none"
+            >
+              Freno
+            </button>
             <button
               type="button"
               aria-label="J2 Usar objeto"
