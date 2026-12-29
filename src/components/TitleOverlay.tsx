@@ -134,7 +134,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   activeAssists.push(accessibility.speedClass);
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-8 pointer-events-none">
+    <div data-testid="title-overlay" className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-8 pointer-events-none">
       <div className="w-full max-w-xl pointer-events-auto space-y-3.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto pr-0.5">
         {/* Custom Inline SVG Arcade Racing Emblem */}
         <div className="inline-block">
@@ -178,7 +178,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 : 'text-slate-900'
             }`}
           >
-            Circuitos naranjas · Saltos, mapas vivos y asistencia total
+            Cinco biomas · Selva, caldera, nieve, costa y noche estelar
+          </p>
+          <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">
+            Assets CC0 de Poly Haven
           </p>
         </div>
 
@@ -303,6 +306,30 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     >
                       {track.subtitle}
                     </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-cyan-200">
+                        {track.biome === 'coastal_day' ? 'Costa' :
+                          track.biome === 'starry_night' ? 'Noche estelar' :
+                          track.biome === 'volcanic_dusk' ? 'Volcánico' :
+                          track.biome === 'alpine_snow' ? 'Alpino' : 'Tropical'}
+                      </span>
+                      <span className="rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                        {track.routeStyle === 'mountain' ? 'Montaña' :
+                          track.routeStyle === 'spiral' ? 'Espiral' :
+                          track.routeStyle === 'underground' ? 'Subterráneo' :
+                          track.routeStyle === 'hybrid' ? 'Híbrido' : 'Clásico'}
+                      </span>
+                      {(track.tunnels?.length ?? 0) > 0 && (
+                        <span className="rounded bg-violet-950/80 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                          {track.tunnels?.length} túnel(es)
+                        </span>
+                      )}
+                      {(track.jumpGates?.length ?? 0) > 0 && (
+                        <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-[9px] font-bold text-rose-200">
+                          {track.jumpGates?.length} salto(s)
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
@@ -375,6 +402,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   <button
                     key={preset.id}
                     type="button"
+                    data-testid={`kart-preset-${preset.id}`}
+                    data-kart-body-style={preset.bodyStyle}
                     onClick={() => onSelectPreset(idx)}
                     className={`px-2.5 py-2 rounded-xl border-2 flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
                       active
@@ -498,6 +527,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           {playMode !== 'online' && (
             <button
               type="button"
+              data-testid="start-race"
               data-start="true"
               onClick={onStartRace}
               className="w-full py-3.5 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 active:translate-y-0.5 text-white font-display font-black text-lg tracking-wide flex items-center justify-center gap-2.5 shadow-[0_4px_0_#9a3412] transition-all focus-visible:outline-2 focus-visible:outline-white"

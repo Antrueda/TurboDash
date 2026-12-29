@@ -18,6 +18,7 @@ import {
   CustomTrackBlueprint,
   TrackBiome,
   TrackLengthPreset,
+  TrackRouteStyle,
   WeatherMode,
 } from '../game/types';
 import { CHAOS_LEVEL_OPTIONS, WEATHER_MODE_OPTIONS } from '../game/weather';
@@ -34,6 +35,23 @@ const LENGTH_OPTIONS: Array<{ id: TrackLengthPreset; label: string }> = [
   { id: 'short', label: 'Corta' },
   { id: 'medium', label: 'Media' },
   { id: 'long', label: 'Larga' },
+  { id: 'epic', label: 'Épica' },
+];
+
+const ROUTE_OPTIONS: Array<{ id: TrackRouteStyle; label: string }> = [
+  { id: 'classic', label: 'Clásico' },
+  { id: 'mountain', label: 'Montaña' },
+  { id: 'spiral', label: 'Espiral' },
+  { id: 'underground', label: 'Subterráneo' },
+  { id: 'hybrid', label: 'Mixto' },
+];
+
+const BIOME_OPTIONS: Array<{ id: TrackBiome; label: string }> = [
+  { id: 'coastal_day', label: 'Costa Día' },
+  { id: 'starry_night', label: 'Noche' },
+  { id: 'volcanic_dusk', label: 'Volcánico' },
+  { id: 'alpine_snow', label: 'Nieve' },
+  { id: 'tropical_dawn', label: 'Tropical' },
 ];
 
 export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
@@ -52,6 +70,8 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
     })),
     rampFractions: [...initialBlueprint.rampFractions],
     boostFractions: [...initialBlueprint.boostFractions],
+    tunnelFractions: [...(initialBlueprint.tunnelFractions ?? [])],
+    jumpFractions: [...(initialBlueprint.jumpFractions ?? [])],
   }));
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const draggingIdxRef = useRef<number | null>(null);
@@ -64,16 +84,17 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
   const [genBiome, setGenBiome] = useState<TrackBiome | 'random'>('random');
   const [genWeather, setGenWeather] = useState<WeatherMode | 'random'>('random');
   const [genChaos, setGenChaos] = useState<ChaosLevel | 'random'>('lively');
+  const [genRoute, setGenRoute] = useState<TrackRouteStyle | 'random'>('random');
 
   const chaosLevel: ChaosLevel = blueprint.chaosLevel ?? 'calm';
 
-  // Live smooth Catmull-Rom preview polyline
+  // Live smooth Catmull-Rom preview; dynamic framing keeps epic tracks editable.
   const previewPath = useMemo(() => {
     const vecs = blueprint.points.map((p) => new THREE.Vector3(p.pos[0], 0, p.pos[2]));
     const curve = new THREE.CatmullRomCurve3(vecs, true, 'catmullrom', 0.45);
     const pts: string[] = [];
-    for (let i = 0; i <= 120; i++) {
-      const p = curve.getPointAt(i / 120);
+    for (let i = 0; i <= 160; i++) {
+      const p = curve.getPointAt(i / 160);
       pts.push(`${p.x.toFixed(1)},${p.z.toFixed(1)}`);
     }
     const hazardCount = chaosLevel === 'extreme' ? 6 : chaosLevel === 'lively' ? 3 : 0;
@@ -81,13 +102,25 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
       const t = 0.14 + (idx / Math.max(1, hazardCount)) * 0.76;
       return curve.getPointAt(t);
     });
-
+    const pointXs = blueprint.points.map((p) => p.pos[0]);
+    const pointZs = blueprint.points.map((p) => p.pos[2]);
+    const pad = 22;
+    const minX = Math.min(-120, Math.min(...pointXs) - pad);
+    const maxX = Math.max(120, Math.max(...pointXs) + pad);
+    const minZ = Math.min(-100, Math.min(...pointZs) - pad);
+    const maxZ = Math.max(100, Math.max(...pointZs) + pad);
+    const viewWidth = maxX - minX;
+    const viewHeight = maxZ - minZ;
     return {
       poly: pts.join(' '),
       approxMeters: Math.round(curve.getLength()),
       ramps: blueprint.rampFractions.map((f) => curve.getPointAt(((f % 1) + 1) % 1)),
       boosts: blueprint.boostFractions.map((f) => curve.getPointAt(((f % 1) + 1) % 1)),
+      tunnels: (blueprint.tunnelFractions ?? []).map((f) => curve.getPointAt(((f % 1) + 1) % 1)),
+      jumps: (blueprint.jumpFractions ?? []).map((f) => curve.getPointAt(((f % 1) + 1) % 1)),
       hazards,
+      bounds: { minX, minZ, viewWidth, viewHeight },
+      viewBox: `${minX} ${minZ} ${viewWidth} ${viewHeight}`,
     };
   }, [blueprint, chaosLevel]);
 
@@ -98,8 +131,9 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
     if (rect.width === 0 || rect.height === 0) return null;
     const nx = (clientX - rect.left) / rect.width;
     const ny = (clientY - rect.top) / rect.height;
-    const x = Math.max(-108, Math.min(108, -120 + nx * 240));
-    const z = Math.max(-88, Math.min(88, -100 + ny * 200));
+    const { minX, minZ, viewWidth, viewHeight } = previewPath.bounds;
+    const x = Math.max(-210, Math.min(210, minX + nx * viewWidth));
+    const z = Math.max(-190, Math.min(190, minZ + ny * viewHeight));
     return { x: Math.round(x), z: Math.round(z) };
   };
 
@@ -128,7 +162,9 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
   };
 
   const setBiome = (biome: TrackBiome) => {
-    setBlueprint((prev) => ({ ...prev, biome }));
+    // Clear an old explicit landscape override so the selected biome can
+    // resolve its own compatible default landscape.
+    setBlueprint((prev) => ({ ...prev, biome, landscapeStyle: undefined }));
   };
 
   const setWeather = (weather: WeatherMode) => {
@@ -171,6 +207,10 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
       })),
       rampFractions: [...tpl.rampFractions],
       boostFractions: [...tpl.boostFractions],
+      tunnelFractions: [...(tpl.tunnelFractions ?? [])],
+      jumpFractions: [...(tpl.jumpFractions ?? [])],
+      landscapeStyle: tpl.landscapeStyle,
+      routeStyle: tpl.routeStyle ?? 'classic',
     });
     setSelectedIdx(0);
   };
@@ -181,6 +221,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
       biome: genBiome,
       weather: genWeather,
       chaosLevel: genChaos,
+      routeStyle: genRoute,
       authorName,
     });
     setBlueprint(generated);
@@ -239,7 +280,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             <label className="block">
               <span className="text-[11px] font-bold text-slate-400">Longitud</span>
               <select
@@ -267,6 +308,9 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
                 <option value="random">Aleatorio</option>
                 <option value="coastal_day">Costa Día</option>
                 <option value="starry_night">Noche Estelar</option>
+                <option value="volcanic_dusk">Volcánico</option>
+                <option value="alpine_snow">Alpino Nieve</option>
+                <option value="tropical_dawn">Selva Tropical</option>
               </select>
             </label>
 
@@ -283,6 +327,21 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
                   <option key={opt.id} value={opt.id}>
                     {opt.label}
                   </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-[11px] font-bold text-slate-400">Recorrido</span>
+              <select
+                aria-label="Tipo de recorrido aleatorio"
+                value={genRoute}
+                onChange={(e) => setGenRoute(e.target.value as TrackRouteStyle | 'random')}
+                className="mt-1 w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-semibold"
+              >
+                <option value="random">Aleatorio</option>
+                {ROUTE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.label}</option>
                 ))}
               </select>
             </label>
@@ -321,31 +380,24 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
 
           <div className="sm:col-span-1">
             <div className="text-xs font-bold text-slate-300 mb-1">Ambiente</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setBiome('coastal_day')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${
-                  blueprint.biome === 'coastal_day'
-                    ? 'bg-sky-600 border-white text-white'
-                    : 'bg-slate-900 border-slate-700 text-slate-300'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                <span>Día</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setBiome('starry_night')}
-                className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${
-                  blueprint.biome === 'starry_night'
-                    ? 'bg-indigo-600 border-white text-white'
-                    : 'bg-slate-900 border-slate-700 text-slate-300'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                <span>Noche</span>
-              </button>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              {BIOME_OPTIONS.map((option) => {
+                const active = blueprint.biome === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setBiome(option.id)}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold ${
+                      active
+                        ? 'bg-sky-600 border-white text-white'
+                        : 'bg-slate-900 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -423,6 +475,52 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
           </div>
         </div>
 
+        <div className="bg-slate-900/70 border border-slate-700 rounded-xl p-3 space-y-2">
+          <div className="text-xs font-bold text-slate-200">Tipo de recorrido</div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+            {ROUTE_OPTIONS.map((option) => {
+              const active = (blueprint.routeStyle ?? 'classic') === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setBlueprint((prev) => ({ ...prev, routeStyle: option.id }))}
+                  className={`px-2 py-2 rounded-lg border text-[11px] font-bold ${
+                    active ? 'bg-indigo-600 border-white text-white' : 'bg-slate-950 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950 px-2.5 py-2">
+              <span className="text-xs text-violet-200">Túneles · {(blueprint.tunnelFractions ?? []).length}</span>
+              <div className="flex gap-1">
+                <button type="button" aria-label="Quitar túnel" onClick={() => setBlueprint((prev) => ({ ...prev, tunnelFractions: (prev.tunnelFractions ?? []).slice(0, -1) }))} className="w-7 h-7 rounded bg-slate-800 text-white">−</button>
+                <button type="button" aria-label="Añadir túnel" onClick={() => setBlueprint((prev) => {
+                  const next = [...(prev.tunnelFractions ?? [])];
+                  if (next.length < 4) next.push(Number((0.2 + next.length * 0.18).toFixed(2)));
+                  return { ...prev, tunnelFractions: next };
+                })} className="w-7 h-7 rounded bg-violet-600 text-white">+</button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950 px-2.5 py-2">
+              <span className="text-xs text-rose-200">Saltos obligatorios · {(blueprint.jumpFractions ?? []).length}</span>
+              <div className="flex gap-1">
+                <button type="button" aria-label="Quitar salto obligatorio" onClick={() => setBlueprint((prev) => ({ ...prev, jumpFractions: (prev.jumpFractions ?? []).slice(0, -1) }))} className="w-7 h-7 rounded bg-slate-800 text-white">−</button>
+                <button type="button" aria-label="Añadir salto obligatorio" onClick={() => setBlueprint((prev) => {
+                  const next = [...(prev.jumpFractions ?? [])];
+                  if (next.length < 5) next.push(Number((0.16 + next.length * 0.15).toFixed(2)));
+                  return { ...prev, jumpFractions: next };
+                })} className="w-7 h-7 rounded bg-rose-600 text-white">+</button>
+              </div>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-400">Los saltos obligatorios abren un tramo de pista: hay que tomar la rampa de lanzamiento para cruzarlo.</p>
+        </div>
+
         {/* Interactive 2D Spline Editor Canvas */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
@@ -430,7 +528,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
               Longitud estimada: <strong className="text-white font-mono-num">{previewPath.approxMeters} m</strong> · {blueprint.points.length} curvas
             </span>
             <span>
-              Cian: Turbo · Amarillo: Salto {previewPath.hazards.length > 0 ? `· Rosa: ${previewPath.hazards.length} Obstáculos` : ''}
+              Cian: Turbo · Amarillo: Rampa · Morado: Túnel · Rosa: Salto obligatorio
             </span>
           </div>
           <div
@@ -440,7 +538,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
           >
             <svg
               ref={svgRef}
-              viewBox="-120 -100 240 200"
+              viewBox={previewPath.viewBox}
               className="w-full h-52 sm:h-60 touch-none cursor-crosshair"
               onPointerMove={handlePointMove}
               onPointerUp={() => {
@@ -450,8 +548,8 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
                 draggingIdxRef.current = null;
               }}
             >
-              <line x1="-120" y1="0" x2="120" y2="0" stroke="rgba(255,255,255,0.08)" strokeWidth="0.7" />
-              <line x1="0" y1="-100" x2="0" y2="100" stroke="rgba(255,255,255,0.08)" strokeWidth="0.7" />
+              <line x1={previewPath.bounds.minX} y1="0" x2={previewPath.bounds.minX + previewPath.bounds.viewWidth} y2="0" stroke="rgba(255,255,255,0.08)" strokeWidth="0.7" />
+              <line x1="0" y1={previewPath.bounds.minZ} x2="0" y2={previewPath.bounds.minZ + previewPath.bounds.viewHeight} stroke="rgba(255,255,255,0.08)" strokeWidth="0.7" />
 
               <polygon
                 points={previewPath.poly}
@@ -497,6 +595,19 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
                   height="6.4"
                   rx="1.2"
                   fill="#fde047"
+                  stroke="#0f172a"
+                  strokeWidth="1"
+                />
+              ))}
+
+              {previewPath.tunnels.map((t, i) => (
+                <circle key={`t-${i}`} cx={t.x} cy={t.z} r="5.2" fill="#a78bfa" stroke="#0f172a" strokeWidth="1" />
+              ))}
+              {previewPath.jumps.map((j, i) => (
+                <polygon
+                  key={`j-${i}`}
+                  points={`${j.x},${j.z - 5} ${j.x + 4.5},${j.z + 3.5} ${j.x - 4.5},${j.z + 3.5}`}
+                  fill="#fb7185"
                   stroke="#0f172a"
                   strokeWidth="1"
                 />
@@ -561,7 +672,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
             <input
               type="range"
               min={4}
-              max={22}
+              max={34}
               step={1}
               value={selectedPoint.pos[1]}
               onChange={(e) => updateSelectedHeight(Number(e.target.value))}

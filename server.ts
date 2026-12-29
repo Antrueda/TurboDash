@@ -57,8 +57,11 @@ interface RoomPlayerRuntime extends OnlinePlayerInfo {
   input: InputState;
   pendingJump: boolean;
   pendingItem: boolean;
+  pendingRecovery: boolean;
   smartSteering: boolean;
   autoAccelerate: boolean;
+  resumeToken: string;
+  disconnectedAt: number | null;
 }
 
 interface OnlineRoom {
@@ -87,6 +90,7 @@ function createEmptyInput(): InputState {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   };
 }
 
@@ -146,7 +150,7 @@ function sanitizeChaosLevel(raw: unknown, fallback: ChaosLevel = 'calm'): ChaosL
 }
 
 function sanitizeLengthPreset(raw: unknown): TrackLengthPreset | undefined {
-  if (raw === 'short' || raw === 'medium' || raw === 'long') return raw;
+  if (raw === 'short' || raw === 'medium' || raw === 'long' || raw === 'epic') return raw;
   return undefined;
 }
 
@@ -159,7 +163,7 @@ function sanitizeShareCode(raw: unknown): string | undefined {
 function sanitizeBlueprint(raw: unknown): CustomTrackBlueprint | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.points) || obj.points.length < 6 || obj.points.length > 16) {
+  if (!Array.isArray(obj.points) || obj.points.length < 6 || obj.points.length > 20) {
     return null;
   }
   const points = obj.points
@@ -196,10 +200,38 @@ function sanitizeBlueprint(raw: unknown): CustomTrackBlueprint | null {
   return {
     id: typeof obj.id === 'string' ? obj.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'custom-online' : 'custom-online',
     name: sanitizeName(obj.name, 'Pista Personalizada'),
-    biome: obj.biome === 'starry_night' ? 'starry_night' : 'coastal_day',
+    biome:
+      obj.biome === 'starry_night' ||
+      obj.biome === 'volcanic_dusk' ||
+      obj.biome === 'alpine_snow' ||
+      obj.biome === 'tropical_dawn'
+        ? obj.biome
+        : 'coastal_day',
     weather: sanitizeWeatherMode(obj.weather, 'dynamic'),
     chaosLevel: sanitizeChaosLevel(obj.chaosLevel, 'calm'),
     lengthPreset: sanitizeLengthPreset(obj.lengthPreset),
+    landscapeStyle:
+      obj.landscapeStyle === 'coastal-river-valley' ||
+      obj.landscapeStyle === 'coastal-cliffs' ||
+      obj.landscapeStyle === 'green-meadow' ||
+      obj.landscapeStyle === 'starry-highlands' ||
+      obj.landscapeStyle === 'crater-ridges' ||
+      obj.landscapeStyle === 'misty-highlands' ||
+      obj.landscapeStyle === 'volcanic-caldera' ||
+      obj.landscapeStyle === 'alpine-snowfields' ||
+      obj.landscapeStyle === 'tropical-jungle'
+        ? obj.landscapeStyle
+        : undefined,
+    routeStyle:
+      obj.routeStyle === 'classic' ||
+      obj.routeStyle === 'mountain' ||
+      obj.routeStyle === 'spiral' ||
+      obj.routeStyle === 'underground' ||
+      obj.routeStyle === 'hybrid'
+        ? obj.routeStyle
+        : 'classic',
+    tunnelFractions: sanitizeFracs(obj.tunnelFractions).slice(0, 4),
+    jumpFractions: sanitizeFracs(obj.jumpFractions).slice(0, 6),
     authorName: typeof obj.authorName === 'string' ? sanitizeName(obj.authorName, 'Anónimo') : undefined,
     shareCode: sanitizeShareCode(obj.shareCode),
     points,
@@ -219,6 +251,7 @@ function sanitizeInput(raw: unknown): InputState {
     drift: Boolean(obj.drift),
     useItemPressed: Boolean(obj.useItemPressed),
     jumpPressed: Boolean(obj.jumpPressed),
+    recoverPressed: Boolean(obj.recoverPressed),
   };
 }
 
@@ -389,6 +422,9 @@ function serializeRoom(room: OnlineRoom): OnlineRoomStatePayload {
             item: k.item,
             itemCharges: k.itemCharges,
             boostCount: k.boostCount,
+            surfaceType: k.surfaceType,
+            waterDepth: Number(k.waterDepth.toFixed(3)),
+            surfaceGroundY: Number(k.surfaceGroundY.toFixed(3)),
             hitSpinTimer: Number(k.hitSpinTimer.toFixed(2)),
             hitSlowTimer: Number(k.hitSlowTimer.toFixed(2)),
             hitSpinDir: k.hitSpinDir,
@@ -490,6 +526,7 @@ function startRoomRace(room: OnlineRoom) {
     slotPresets[p.slot] = { ...p.preset };
     p.pendingItem = false;
     p.pendingJump = false;
+    p.pendingRecovery = false;
     p.input = createEmptyInput();
   });
 
@@ -515,7 +552,7 @@ function removeClientFromCurrentRoom(client: ConnectedClient, explicitLeave: boo
   const playerIdx = room.players.findIndex((p) => p.clientId === client.clientId);
   if (playerIdx === -1) return;
 
-  if (room.status === 'lobby' || explicitLeave) {
+  if (explicitLeave) {
     room.players.splice(playerIdx, 1);
     if (room.players.length === 0) {
       rooms.delete(room.code);
@@ -528,20 +565,22 @@ function removeClientFromCurrentRoom(client: ConnectedClient, explicitLeave: boo
       broadcastRoomState(room);
     }
   } else {
-    room.players[playerIdx].connected = false;
-    const anyConnected = room.players.some((p) => p.connected);
-    if (!anyConnected) {
-      rooms.delete(room.code);
-    } else {
-      if (room.hostClientId === client.clientId) {
-        const nextConnected = room.players.find((p) => p.connected);
-        if (nextConnected) {
-          room.hostClientId = nextConnected.clientId;
-          nextConnected.isHost = true;
-        }
+    // Keep the slot briefly so a dropped WebSocket can resume the same racer.
+    const player = room.players[playerIdx];
+    player.connected = false;
+    player.disconnectedAt = Date.now();
+    player.input = createEmptyInput();
+    player.pendingJump = false;
+    player.pendingItem = false;
+    player.pendingRecovery = false;
+    if (room.hostClientId === client.clientId) {
+      const nextConnected = room.players.find((p) => p.connected);
+      if (nextConnected) {
+        room.hostClientId = nextConnected.clientId;
+        nextConnected.isHost = true;
       }
-      broadcastRoomState(room);
     }
+    broadcastRoomState(room);
   }
   broadcastRoomsListToLobbyWatchers();
 }
@@ -562,12 +601,14 @@ setInterval(() => {
           ...p.input,
           useItemPressed: p.pendingItem,
           jumpPressed: p.pendingJump,
+          recoverPressed: p.pendingRecovery,
         },
         smartSteering: p.smartSteering,
         autoAccelerate: p.autoAccelerate,
       };
       p.pendingItem = false;
       p.pendingJump = false;
+      p.pendingRecovery = false;
     }
 
     stepRaceSimulation(
@@ -586,16 +627,30 @@ setInterval(() => {
   }
 }, TICK_MS);
 
-// Clean up stale idle rooms (> 45 mins)
+// Expire disconnected players after a short reconnect window and remove stale rooms.
 setInterval(() => {
-  const cutoff = Date.now() - 45 * 60 * 1000;
+  const now = Date.now();
+  const roomCutoff = now - 45 * 60 * 1000;
   for (const [code, room] of rooms.entries()) {
-    const anyConnected = room.players.some((p) => p.connected);
-    if (!anyConnected || (room.createdAt < cutoff && room.status === 'lobby')) {
+    room.players = room.players.filter(
+      (player) => player.connected || player.disconnectedAt === null || now - player.disconnectedAt < 90_000,
+    );
+    const anyConnected = room.players.some((player) => player.connected);
+    if (
+      room.players.length === 0 ||
+      (!anyConnected && room.createdAt < roomCutoff) ||
+      (room.createdAt < roomCutoff && room.status === 'lobby')
+    ) {
       rooms.delete(code);
+    } else if (room.hostClientId && !room.players.some((player) => player.clientId === room.hostClientId && player.connected)) {
+      const nextHost = room.players.find((player) => player.connected);
+      if (nextHost) {
+        room.hostClientId = nextHost.clientId;
+        nextHost.isHost = true;
+      }
     }
   }
-}, 60_000);
+}, 15_000);
 
 async function startServer() {
   const app = express();
@@ -708,8 +763,11 @@ async function startServer() {
             input: createEmptyInput(),
             pendingJump: false,
             pendingItem: false,
+            pendingRecovery: false,
             smartSteering: true,
             autoAccelerate: true,
+            resumeToken: crypto.randomUUID(),
+            disconnectedAt: null,
           };
 
           const resolvedTrack =
@@ -738,6 +796,7 @@ async function startServer() {
             room: serializeRoom(room),
             yourClientId: clientId,
             yourSlot: 0,
+            resumeToken: player.resumeToken,
           });
           broadcastRoomsListToLobbyWatchers();
           break;
@@ -782,8 +841,11 @@ async function startServer() {
             input: createEmptyInput(),
             pendingJump: false,
             pendingItem: false,
+            pendingRecovery: false,
             smartSteering: true,
             autoAccelerate: true,
+            resumeToken: crypto.randomUUID(),
+            disconnectedAt: null,
           };
 
           room.players.push(player);
@@ -793,6 +855,42 @@ async function startServer() {
             room: serializeRoom(room),
             yourClientId: clientId,
             yourSlot: freeSlot,
+            resumeToken: player.resumeToken,
+          });
+          broadcastRoomState(room);
+          broadcastRoomsListToLobbyWatchers();
+          break;
+        }
+        case 'room:resume': {
+          const code = sanitizeRoomCode(msg.code);
+          const token = typeof msg.resumeToken === 'string' ? msg.resumeToken : '';
+          if (!code || token.length < 20 || token.length > 128) {
+            sendToClient(client, { type: 'room:error', message: 'No se pudo recuperar la sesión de carrera.' });
+            return;
+          }
+          const room = rooms.get(code);
+          const player = room?.players.find((entry) => entry.resumeToken === token);
+          if (!room || !player) {
+            sendToClient(client, { type: 'room:error', message: 'La sesión de carrera ya no está disponible.' });
+            return;
+          }
+          player.clientId = clientId;
+          player.connected = true;
+          player.disconnectedAt = null;
+          player.input = createEmptyInput();
+          player.pendingJump = false;
+          player.pendingItem = false;
+          client.roomCode = code;
+          if (!room.players.some((entry) => entry.connected && entry.clientId === room.hostClientId)) {
+            room.hostClientId = clientId;
+            player.isHost = true;
+          }
+          sendToClient(client, {
+            type: 'room:joined',
+            room: serializeRoom(room),
+            yourClientId: clientId,
+            yourSlot: player.slot,
+            resumeToken: player.resumeToken,
           });
           broadcastRoomState(room);
           broadcastRoomsListToLobbyWatchers();
@@ -865,6 +963,7 @@ async function startServer() {
           player.autoAccelerate = Boolean(msg.autoAccelerate);
           if (clean.jumpPressed) player.pendingJump = true;
           if (clean.useItemPressed) player.pendingItem = true;
+          if (clean.recoverPressed) player.pendingRecovery = true;
           break;
         }
       }

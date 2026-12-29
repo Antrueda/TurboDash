@@ -25,6 +25,12 @@ export interface DriverArmInput {
   wheelTiltX: number;
   wheelRadius: number;
   visualSteer: number;
+  /** Optional motion cues used to brace the driver during gameplay. */
+  speed?: number;
+  driftDir?: number;
+  driftCharge?: number;
+  braking?: boolean;
+  accelerating?: boolean;
   gearShiftTimer: number;
   gearShiftDir: number;
   hitSpinTimer: number;
@@ -118,6 +124,13 @@ export function computeDriverArmPose(
   out: DriverArmPose = createDriverArmPose(),
 ): DriverArmPose {
   const steerNorm = clamp(input.visualSteer / 0.52, -1, 1);
+  const speedLoad = clamp(Math.abs(input.speed ?? 0) / 38, 0, 1);
+  const driftLoad = clamp((input.driftCharge ?? 0) / 2, 0, 1) * speedLoad;
+  const driftDirection = Math.sign(input.driftDir ?? 0);
+  const brakeBrace = input.braking ? 0.032 * speedLoad : 0;
+  const accelerationBrace = input.accelerating ? 0.018 * speedLoad : 0;
+  const driftBraceX = driftDirection * driftLoad * 0.018;
+  const driftBraceZ = driftLoad * 0.012;
 
   // Impact & wall-scrape energy
   const hitEnergy = input.hitSpinTimer > 0 ? clamp(input.hitSpinTimer / 0.85, 0, 1) : 0;
@@ -163,19 +176,25 @@ export function computeDriverArmPose(
   const [lsx, lsy, lsz] = input.shoulderBaseLeft;
   const [rsx, rsy, rsz] = input.shoulderBaseRight;
 
-  out.leftShoulder.x = lsx - steerNorm * 0.032 + impactLateralPush;
-  out.leftShoulder.y = lsy + steerNorm * 0.026 + impactDipY + airBraceY;
-  out.leftShoulder.z = lsz + steerNorm * 0.055 + impactRecoilZ;
+  out.leftShoulder.x = lsx - steerNorm * 0.032 + impactLateralPush + driftBraceX;
+  out.leftShoulder.y =
+    lsy + steerNorm * 0.026 - brakeBrace * 0.42 - accelerationBrace * 0.16 + impactDipY + airBraceY;
+  out.leftShoulder.z =
+    lsz + steerNorm * 0.055 + brakeBrace - accelerationBrace - driftBraceZ + impactRecoilZ;
 
   out.rightShoulder.x =
-    rsx - steerNorm * 0.032 - gearReachBlend * 0.018 + impactLateralPush;
+    rsx - steerNorm * 0.032 - gearReachBlend * 0.018 + impactLateralPush + driftBraceX;
   out.rightShoulder.y =
-    rsy - steerNorm * 0.026 - gearReachBlend * 0.032 + impactDipY + airBraceY;
+    rsy - steerNorm * 0.026 - gearReachBlend * 0.032 - brakeBrace * 0.42 -
+    accelerationBrace * 0.16 + impactDipY + airBraceY;
   out.rightShoulder.z =
-    rsz - steerNorm * 0.055 + gearReachBlend * 0.054 + impactRecoilZ;
+    rsz - steerNorm * 0.055 + gearReachBlend * 0.054 + brakeBrace -
+    accelerationBrace - driftBraceZ + impactRecoilZ;
 
-  out.leftShoulderRoll = steerNorm * 0.3 + impactWave * 0.24;
-  out.rightShoulderRoll = steerNorm * 0.3 - gearReachBlend * 0.28 + impactWave * 0.24;
+  const driftShoulderRoll = driftDirection * driftLoad * 0.13;
+  out.leftShoulderRoll = steerNorm * 0.3 + driftShoulderRoll + impactWave * 0.24;
+  out.rightShoulderRoll =
+    steerNorm * 0.3 - gearReachBlend * 0.28 + driftShoulderRoll + impactWave * 0.24;
 
   // Wheel grip points in bodyGroup space
   const cosW = Math.cos(input.wheelAngle);

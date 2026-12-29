@@ -1,7 +1,29 @@
 import * as THREE from 'three';
+import { Water } from 'three/addons/objects/Water.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { applyShallowWaterCaustics, type WaterCausticsController } from './waterCaustics';
+import {
+  buildRiverBedGeometry,
+  buildRiverSurfaceGeometry,
+  buildCoastalBeachGeometry,
+  buildCoastalSeaGeometry,
+  getCoastalShorelineX,
+  getDistanceToRiverPath,
+  getRiverChannelTerrainHeight,
+  RIVER_CENTERLINE_POINTS,
+  COASTAL_WATER_LEVEL,
+  RIVER_TERRAIN_BANK_HALF_WIDTH,
+} from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
-import { TrackDef } from './types';
+import {
+  chooseTerrainLodTier,
+  getTerrainLodSegments,
+  getTerrainSurfaceBlend,
+  sampleTrackAwareTerrainHeight,
+  type TerrainLodTier,
+} from './terrain';
+import type { TrackDef, TunnelSectionDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
 
@@ -12,12 +34,15 @@ export interface TrackSceneObjects {
   boostMaterials: THREE.MeshStandardMaterial[];
   hazardMeshes: THREE.Group[];
   waterMaterial: THREE.MeshStandardMaterial | null;
+  updateWaterCaustics: (time: number) => void;
+  coastalWater: Water | null;
   ferrisWheel: THREE.Group | null;
   deckMat: THREE.MeshPhysicalMaterial;
   skyDomeMat: THREE.MeshBasicMaterial;
   starMat: THREE.PointsMaterial | null;
   beamMat: THREE.MeshBasicMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
+  updateTerrainLod: (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => void;
   dispose: () => void;
 }
 
@@ -25,6 +50,39 @@ function pseudoRand(seed: number): number {
   const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453123;
   return s - Math.floor(s);
 }
+// Low-resolution CC0 models from Poly Haven are loaded in the background and cached.
+// If an external asset is unavailable, all handcrafted scenery remains as fallback.
+const POLY_HAVEN_MODELS: Record<string, string> = {
+  fern_02: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf',
+  anthurium_botany_01: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/anthurium_botany_01/anthurium_botany_01_1k.gltf',
+  boulder_01: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf',
+};
+const polyHavenModelCache = new Map<string, Promise<THREE.Group | null>>();
+const polyHavenLoader = new GLTFLoader();
+
+function loadPolyHavenModel(assetId: string): Promise<THREE.Group | null> {
+  const cached = polyHavenModelCache.get(assetId);
+  if (cached) return cached;
+  const url = POLY_HAVEN_MODELS[assetId];
+  if (!url) return Promise.resolve(null);
+  const pending = polyHavenLoader.loadAsync(url).then((gltf) => {
+    const root = new THREE.Group();
+    root.add(gltf.scene);
+    root.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return root;
+  }).catch((error: unknown) => {
+    console.warn(`[TurboDash] Optional Poly Haven asset unavailable: ${assetId}`, error);
+    return null;
+  });
+  polyHavenModelCache.set(assetId, pending);
+  return pending;
+}
+
 
 function createBuildingTexture(maxAnisotropy: number, isNight: boolean, baseColor: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -543,25 +601,118 @@ function buildDayCoastalSky(group: THREE.Group, disposables: Array<{ dispose: ()
   return { skyDomeMat: domeMat, sunMat };
 }
 
+function smoothstepRange(edge0: number, edge1: number, value: number): number {
+  const t = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 function buildBiomeScenery(
   track: TrackDef,
   group: THREE.Group,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
+  isTouchDevice: boolean,
   disposables: Array<{ dispose: () => void }>,
 ): {
   waterMat: THREE.MeshStandardMaterial | null;
+  coastalWater: Water | null;
   ferrisWheel: THREE.Group | null;
   skyDomeMat: THREE.MeshBasicMaterial;
   starMat: THREE.PointsMaterial | null;
   beamMat: THREE.MeshBasicMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
+  updateTerrainLod: (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => void;
+  updateWaterCaustics: (time: number) => void;
 } {
   const isNight = track.biome === 'starry_night';
   const samples = track.samples;
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
   const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
+  const reducedPropBudget = isSoftwareGl || isTouchDevice;
+  const waterCausticsControllers: WaterCausticsController[] = [];
+
+  const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
+  const hasRiverChannel = landscapeStyle === 'coastal-river-valley';
+  const hasCoastline = track.biome === 'coastal_day';
+  const tunnels: TunnelSectionDef[] = track.tunnels ?? [];
+  const maxTrackExtent = samples.reduce(
+    (max, sample) => Math.max(max, Math.abs(sample.x), Math.abs(sample.z)),
+    0,
+  );
+  const terrainSize = Math.max(580, Math.ceil((maxTrackExtent + 125) / 40) * 80);
+  const tunnelSampleCache: Array<{
+    sample: (typeof samples)[number];
+    tunnel: TunnelSectionDef;
+  }> = [];
+  for (const tunnel of tunnels) {
+    const sampleStep = isSoftwareGl ? 5.5 : 3.5;
+    for (let s = tunnel.startS; s <= tunnel.endS; s += sampleStep) {
+      tunnelSampleCache.push({ sample: sampleTrackAtS(track, s), tunnel });
+    }
+    tunnelSampleCache.push({ sample: sampleTrackAtS(track, tunnel.endS), tunnel });
+  }
+
+  const nearestTunnelSample = (x: number, z: number) => {
+    let nearest: (typeof tunnelSampleCache)[number] | null = null;
+    let nearestDistance = Infinity;
+    for (const entry of tunnelSampleCache) {
+      const dx = entry.sample.x - x;
+      const dz = entry.sample.z - z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = entry;
+      }
+    }
+    return nearest ? { ...nearest, distance: nearestDistance } : null;
+  };
+  const isTunnelVoid = (x: number, z: number): boolean => {
+    const nearest = nearestTunnelSample(x, z);
+    return Boolean(nearest && nearest.distance < nearest.tunnel.halfWidth + 3.4);
+  };
+
+  // The river is a defining feature of Pista Naranja, not a generic prop
+  // repeated across every coastal and night circuit.
+  const riverCurve = new THREE.CatmullRomCurve3(
+    RIVER_CENTERLINE_POINTS.map((point) => new THREE.Vector3(point.x, 0, point.z)),
+  );
+  const riverPathSamples = hasRiverChannel ? riverCurve.getSpacedPoints(128) : [];
+  const tunnelAwareTrackSamples = tunnels.length > 0
+    ? samples.filter((sample) =>
+        !tunnels.some((tunnel) => sample.s >= tunnel.startS && sample.s <= tunnel.endS),
+      )
+    : samples;
+  const terrainOptions = {
+    isNight,
+    landscapeStyle,
+    trackSamples: tunnelAwareTrackSamples,
+    trackHalfWidth: track.halfWidth,
+    mapSize: terrainSize,
+  };
+  const baseTerrainHeightAt = (x: number, z: number): number =>
+    sampleTrackAwareTerrainHeight(x, z, terrainOptions);
+  const terrainHeightAt = (x: number, z: number): number => {
+    const baseHeight = sampleTrackAwareTerrainHeight(x, z, terrainOptions);
+    let height = baseHeight;
+    const nearest = nearestTunnelSample(x, z);
+    if (nearest) {
+      const hillBlend =
+        1 - smoothstepRange(
+          nearest.tunnel.halfWidth + 2,
+          nearest.tunnel.mountainRadius,
+          nearest.distance,
+        );
+      const mountainCrest =
+        nearest.sample.y + nearest.tunnel.height + 8.5;
+      height += Math.max(0, mountainCrest - height) * hillBlend;
+    }
+    if (hasRiverChannel) {
+      const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
+      height = getRiverChannelTerrainHeight(height, x, riverDistance, isNight, z);
+    }
+    return height;
+  };
 
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
     const cSq = minClearance * minClearance;
@@ -572,6 +723,46 @@ function buildBiomeScenery(
       if (dx * dx + dz * dz < cSq) return false;
     }
     return true;
+  };
+  const addPolyHavenScatter = (assetId: string, count: number, targetHeight: number, seed: number) => {
+    const placements: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
+    for (let idx = 0; idx < count * 3 && placements.length < count; idx++) {
+      const angle = (idx + seed * 0.13) * 2.399963;
+      const radius = maxTrackExtent + 28 + (idx % 4) * 13;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 16)) continue;
+      placements.push({
+        x, z,
+        yaw: pseudoRand(seed + idx * 11) * Math.PI * 2,
+        scale: 0.82 + pseudoRand(seed + idx * 19) * 0.42,
+      });
+    }
+    if (placements.length === 0) return;
+    void loadPolyHavenModel(assetId).then((template) => {
+      if (!template || group.userData.turboDisposed) return;
+      placements.forEach((placement) => {
+        const model = template.clone(true);
+        model.position.set(0, 0, 0);
+        model.rotation.set(0, placement.yaw, 0);
+        model.scale.setScalar(1);
+        model.updateMatrixWorld(true);
+        const sourceBounds = new THREE.Box3().setFromObject(model);
+        const sourceSize = sourceBounds.getSize(new THREE.Vector3());
+        const scale = (targetHeight * placement.scale) / Math.max(sourceSize.y, 0.001);
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+        const bounds = new THREE.Box3().setFromObject(model);
+        model.position.set(placement.x, terrainHeightAt(placement.x, placement.z) - bounds.min.y, placement.z);
+        model.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            object.castShadow = !isSoftwareGl;
+            object.receiveShadow = true;
+          }
+        });
+        group.add(model);
+      });
+    });
   };
 
   let skyDomeMat: THREE.MeshBasicMaterial;
@@ -590,84 +781,570 @@ function buildBiomeScenery(
     sunMat = daySky.sunMat;
   }
 
-  // 1. Sculpted Perimeter Terrain (flat inside playable track zone, rolling hills along outer horizon)
+  // 1. Camera-adaptive terrain sectors. Each sector keeps high/medium/low
+  // geometry variants; the nearest camera chooses which one is rendered.
+  // During local split-screen both cameras contribute to the nearest distance.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const floorGeo = new THREE.PlaneGeometry(580, 580, 44, 44);
-  floorGeo.rotateX(-Math.PI / 2);
-
-  const posAttr = floorGeo.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    const dist = Math.hypot(vx, vz);
-    // Keep eastern coastal sea flat in day mode so water covers cleanly
-    const inSea = !isNight && vx > 102;
-    if (dist > 135 && !inSea) {
-      const t = Math.min(1, (dist - 135) / 130);
-      const ridge =
-        (Math.sin(vx * 0.045) * Math.cos(vz * 0.045) * 0.5 + 0.5) * 24 +
-        Math.sin(vx * 0.02 + vz * 0.03) * 6;
-      posAttr.setY(i, t * t * Math.max(2, ridge));
-    }
-  }
-  floorGeo.computeVertexNormals();
-
-  const floorMat = new THREE.MeshStandardMaterial({
+  const sectorCount = 4;
+  const sectorSize = terrainSize / sectorCount;
+  const sectorHalf = sectorSize * 0.5;
+  const terrainRockSet = getSurfaceMaps('rock', track.biome, pbrOpts);
+  const terrainBankSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+  const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainSet.map,
     normalMap: terrainSet.normalMap,
     roughnessMap: terrainSet.roughnessMap,
+    aoMap: terrainSet.aoMap,
+    aoMapIntensity: terrainSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(terrainSet.normalScale, terrainSet.normalScale),
     color: 0xffffff,
     roughness: 1,
     metalness: 0,
   });
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.y = 0;
-  floorMesh.receiveShadow = true;
-  group.add(floorMesh);
-  disposables.push(floorGeo, floorMat);
+
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTerrainRockMap = { value: terrainRockSet.map };
+    shader.uniforms.uTerrainBankMap = { value: terrainBankSet.map };
+    shader.uniforms.uTerrainRockRoughness = { value: terrainRockSet.roughnessMap };
+    shader.uniforms.uTerrainBankRoughness = { value: terrainBankSet.roughnessMap };
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+attribute vec2 terrainBlend;
+varying vec2 vTurboTerrainBlend;
+varying vec3 vTurboTerrainWorldPosition;
+varying vec3 vTurboTerrainWorldNormal;`,
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+vTurboTerrainBlend = terrainBlend;
+vTurboTerrainWorldPosition = worldPosition.xyz;
+vTurboTerrainWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform sampler2D uTerrainRockMap;
+uniform sampler2D uTerrainBankMap;
+uniform sampler2D uTerrainRockRoughness;
+uniform sampler2D uTerrainBankRoughness;
+varying vec2 vTurboTerrainBlend;
+varying vec3 vTurboTerrainWorldPosition;
+varying vec3 vTurboTerrainWorldNormal;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+vec2 turboTerrainUv = vTurboTerrainWorldPosition.xz * 0.038;
+vec3 turboRockColor = pow( texture2D( uTerrainRockMap, turboTerrainUv ).rgb, vec3( 2.2 ) );
+vec3 turboBankColor = pow( texture2D( uTerrainBankMap, turboTerrainUv * 0.72 ).rgb, vec3( 2.2 ) );
+float turboSteepness = 1.0 - clamp( vTurboTerrainWorldNormal.y, 0.0, 1.0 );
+float turboRockMask = max( vTurboTerrainBlend.x, smoothstep( 0.24, 0.58, turboSteepness ) * 0.82 );
+float turboBankMask = vTurboTerrainBlend.y * 0.78;
+diffuseColor.rgb = mix( diffuseColor.rgb, turboRockColor, clamp( turboRockMask, 0.0, 0.82 ) );
+diffuseColor.rgb = mix( diffuseColor.rgb, turboBankColor, clamp( turboBankMask, 0.0, 0.78 ) );`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+float turboRockRoughness = texture2D( uTerrainRockRoughness, turboTerrainUv ).g;
+float turboBankRoughness = texture2D( uTerrainBankRoughness, turboTerrainUv * 0.72 ).g;
+float turboSurfaceBlend = clamp( max( turboRockMask, turboBankMask ), 0.0, 0.9 );
+roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughness, turboBankMask ), turboSurfaceBlend );`,
+    );
+  };
+  terrainMat.customProgramCacheKey = () => 'turbodash-terrain-layers-v1';
+  terrainMat.needsUpdate = true;
+
+  interface TerrainSectorRuntime {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    hasRiverChannel: boolean;
+    currentTier: TerrainLodTier;
+    meshes: Partial<Record<TerrainLodTier, THREE.Mesh>>;
+  }
+  const terrainSectors: TerrainSectorRuntime[] = [];
+
+  const buildTerrainSector = (
+    centerX: number,
+    centerZ: number,
+    segments: number,
+  ): THREE.BufferGeometry => {
+    const geometry = new THREE.BufferGeometry();
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const terrainBlends: number[] = [];
+    const indices: number[] = [];
+    const rowSize = segments + 1;
+    const skirtDepth = 8;
+
+    const addVertex = (worldX: number, worldZ: number, y: number): number => {
+      const index = positions.length / 3;
+      positions.push(worldX - centerX, y, worldZ - centerZ);
+      // Preserve one continuous texture scale across sector boundaries.
+      uvs.push(
+        (worldX + terrainSize * 0.5) / terrainSize,
+        (terrainSize * 0.5 - worldZ) / terrainSize,
+      );
+      terrainBlends.push(0, 0);
+      return index;
+    };
+
+    for (let zIndex = 0; zIndex <= segments; zIndex++) {
+      const localZ = -sectorHalf + (zIndex / segments) * sectorSize;
+      const worldZ = centerZ + localZ;
+      for (let xIndex = 0; xIndex <= segments; xIndex++) {
+        const localX = -sectorHalf + (xIndex / segments) * sectorSize;
+        const worldX = centerX + localX;
+        const height = terrainHeightAt(worldX, worldZ);
+        addVertex(worldX, worldZ, height);
+      }
+    }
+
+    for (let zIndex = 0; zIndex < segments; zIndex++) {
+      for (let xIndex = 0; xIndex < segments; xIndex++) {
+        const cellX = centerX + (-sectorHalf + ((xIndex + 0.5) / segments) * sectorSize);
+        const cellZ = centerZ + (-sectorHalf + ((zIndex + 0.5) / segments) * sectorSize);
+        if (isTunnelVoid(cellX, cellZ)) continue;
+        const a = zIndex * rowSize + xIndex;
+        const b = (zIndex + 1) * rowSize + xIndex;
+        const c = b + 1;
+        const d = a + 1;
+        // Winding produces upward-facing triangles in world space.
+        indices.push(a, b, c, a, c, d);
+      }
+    }
+
+    const addSkirt = (edgeIndices: number[], reverse: boolean) => {
+      // Duplicate the upper edge so wall normals remain independent from the
+      // terrain surface normals at the same positions.
+      const upperIndices = edgeIndices.map((topIndex) => {
+        const source = topIndex * 3;
+        const uvSource = topIndex * 2;
+        const upper = positions.length / 3;
+        positions.push(positions[source], positions[source + 1], positions[source + 2]);
+        uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        terrainBlends.push(terrainBlends[topIndex * 2], terrainBlends[topIndex * 2 + 1]);
+        return upper;
+      });
+      const lowerIndices = upperIndices.map((upperIndex) => {
+        const source = upperIndex * 3;
+        const uvSource = upperIndex * 2;
+        const lower = positions.length / 3;
+        positions.push(positions[source], positions[source + 1] - skirtDepth, positions[source + 2]);
+        uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        terrainBlends.push(terrainBlends[upperIndex * 2], terrainBlends[upperIndex * 2 + 1]);
+        return lower;
+      });
+      for (let i = 0; i < edgeIndices.length - 1; i++) {
+        const topA = upperIndices[i];
+        const topB = upperIndices[i + 1];
+        const lowA = lowerIndices[i];
+        const lowB = lowerIndices[i + 1];
+        if (reverse) indices.push(topA, lowA, topB, topB, lowA, lowB);
+        else indices.push(topA, topB, lowB, topA, lowB, lowA);
+      }
+    };
+
+    // Skirts mask small interpolation gaps between adjacent LOD resolutions.
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i), false); // north
+    addSkirt(Array.from({ length: rowSize }, (_, i) => segments * rowSize + i), true); // south
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i * rowSize), true); // west
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i * rowSize + segments), false); // east
+
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('uv2', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+
+    // The same finite differences drive both smooth normals and material
+    // masks, keeping rock and damp-soil transitions consistent across LODs.
+    const normalValues = geometry.attributes.normal;
+    const normalStep = 1.5;
+    const normal = new THREE.Vector3();
+    for (let zIndex = 0; zIndex <= segments; zIndex++) {
+      const worldZ = centerZ - sectorHalf + (zIndex / segments) * sectorSize;
+      for (let xIndex = 0; xIndex <= segments; xIndex++) {
+        const worldX = centerX - sectorHalf + (xIndex / segments) * sectorSize;
+        const left = terrainHeightAt(worldX - normalStep, worldZ);
+        const right = terrainHeightAt(worldX + normalStep, worldZ);
+        const north = terrainHeightAt(worldX, worldZ - normalStep);
+        const south = terrainHeightAt(worldX, worldZ + normalStep);
+        normal.set(left - right, normalStep * 2, north - south).normalize();
+        const vertexIndex = zIndex * rowSize + xIndex;
+        normalValues.setXYZ(vertexIndex, normal.x, normal.y, normal.z);
+
+        const slope = Math.hypot(right - left, south - north) / (normalStep * 2);
+        const riverDistance = hasRiverChannel
+          ? getDistanceToRiverPath(worldX, worldZ, riverPathSamples)
+          : Infinity;
+        const blend = getTerrainSurfaceBlend(slope, riverDistance, hasRiverChannel);
+        const shoreDistance = worldX - getCoastalShorelineX(worldZ);
+        const beachBand =
+          hasCoastline
+            ? smoothstepRange(-42, -28, shoreDistance) *
+              (1 - smoothstepRange(-14, -2, shoreDistance))
+            : 0;
+        terrainBlends[vertexIndex * 2] = blend.rock;
+        terrainBlends[vertexIndex * 2 + 1] = Math.max(blend.dampBank, beachBand);
+      }
+    }
+    normalValues.needsUpdate = true;
+    geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(terrainBlends, 2));
+    geometry.computeBoundingSphere();
+    return geometry;
+  };
+
+  for (let sectorZ = 0; sectorZ < sectorCount; sectorZ++) {
+    for (let sectorX = 0; sectorX < sectorCount; sectorX++) {
+      const centerX = -terrainSize * 0.5 + (sectorX + 0.5) * sectorSize;
+      const centerZ = -terrainSize * 0.5 + (sectorZ + 0.5) * sectorSize;
+      const minX = centerX - sectorHalf;
+      const maxX = centerX + sectorHalf;
+      const minZ = centerZ - sectorHalf;
+      const maxZ = centerZ + sectorHalf;
+      const sectorHasRiverChannel = hasRiverChannel && riverPathSamples.some((point) => {
+        const dx = Math.max(minX - point.x, 0, point.x - maxX);
+        const dz = Math.max(minZ - point.z, 0, point.z - maxZ);
+        return Math.hypot(dx, dz) <= RIVER_TERRAIN_BANK_HALF_WIDTH + 4;
+      });
+      const meshes: Partial<Record<TerrainLodTier, THREE.Mesh>> = {};
+      const initialTier: TerrainLodTier = 'medium';
+      const tiers: TerrainLodTier[] = ['high', 'medium', 'low'];
+
+      for (const tier of tiers) {
+        const geometry = buildTerrainSector(centerX, centerZ, getTerrainLodSegments(tier, isSoftwareGl));
+        const mesh = new THREE.Mesh(geometry, terrainMat);
+        mesh.position.set(centerX, 0, centerZ);
+        mesh.receiveShadow = true;
+        mesh.visible = tier === initialTier;
+        group.add(mesh);
+        meshes[tier] = mesh;
+        disposables.push(geometry);
+      }
+
+      terrainSectors.push({ minX, maxX, minZ, maxZ, hasRiverChannel: sectorHasRiverChannel, currentTier: initialTier, meshes });
+    }
+  }
+  // The terrain surface is opened above each tunnel route. A separate
+  // one-sided mountain cap closes that opening from above, while the arched
+  // interior shell remains visible from the racing line below the cap.
+  if (tunnels.length > 0) {
+    const capPositions: number[] = [];
+    const capUvs: number[] = [];
+    const capIndices: number[] = [];
+    const capBlends: number[] = [];
+    const capRows: Array<{ sample: (typeof samples)[number]; tunnel: TunnelSectionDef }> = [];
+    for (const tunnel of tunnels) {
+      const count = Math.max(12, Math.ceil((tunnel.endS - tunnel.startS) / (isSoftwareGl ? 5 : 3.5)));
+      for (let i = 0; i <= count; i++) {
+        const s = tunnel.startS + ((tunnel.endS - tunnel.startS) * i) / count;
+        capRows.push({ sample: sampleTrackAtS(track, s), tunnel });
+      }
+    }
+    const capColumns = 8;
+    const capRowSize = capColumns + 1;
+    capRows.forEach(({ sample, tunnel }) => {
+      const roofHalfWidth = tunnel.halfWidth + 3.4;
+      const roofHeight = sample.y + tunnel.height + 8.5;
+      for (let column = 0; column <= capColumns; column++) {
+        const lateral = -roofHalfWidth + (column / capColumns) * roofHalfWidth * 2;
+        const x = sample.x + sample.rx * lateral;
+        const z = sample.z + sample.rz * lateral;
+        capPositions.push(x, roofHeight, z);
+        capUvs.push((x + terrainSize * 0.5) / terrainSize, (terrainSize * 0.5 - z) / terrainSize);
+        capBlends.push(0.18, 0);
+      }
+    });
+    for (let row = 0; row < capRows.length - 1; row++) {
+      for (let column = 0; column < capColumns; column++) {
+        const a = row * capRowSize + column;
+        const b = (row + 1) * capRowSize + column;
+        const cc = b + 1;
+        const d = a + 1;
+        // Reversed winding keeps the mountain cap visible from above only.
+        capIndices.push(a, cc, b, a, d, cc);
+      }
+    }
+    const capGeo = new THREE.BufferGeometry();
+    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPositions, 3));
+    capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(capUvs, 2));
+    capGeo.setAttribute('uv2', new THREE.Float32BufferAttribute(capUvs, 2));
+    capGeo.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(capBlends, 2));
+    capGeo.setIndex(capIndices);
+    capGeo.computeVertexNormals();
+    const capMesh = new THREE.Mesh(capGeo, terrainMat);
+    capMesh.receiveShadow = true;
+    capMesh.castShadow = !isSoftwareGl;
+    group.add(capMesh);
+    disposables.push(capGeo);
+
+    const tunnelInteriorMat = new THREE.MeshStandardMaterial({
+      color: track.biome === 'volcanic_dusk' ? '#4a3034' :
+        track.biome === 'alpine_snow' ? '#596d7b' : '#263344',
+      emissive: track.biome === 'volcanic_dusk' ? '#3a1714' : '#0a1726',
+      emissiveIntensity: 0.26,
+      roughness: 0.92,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    const tunnelRibMat = new THREE.MeshBasicMaterial({ color: track.accentHex });
+    disposables.push(tunnelInteriorMat, tunnelRibMat);
+
+    for (const tunnel of tunnels) {
+      const longitudinalSegments = Math.max(14, Math.ceil((tunnel.endS - tunnel.startS) / 3.2));
+      const angularSegments = 20;
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let row = 0; row <= longitudinalSegments; row++) {
+        const s = tunnel.startS + ((tunnel.endS - tunnel.startS) * row) / longitudinalSegments;
+        const sample = sampleTrackAtS(track, s);
+        for (let column = 0; column <= angularSegments; column++) {
+          const angle = (column / angularSegments) * Math.PI;
+          const lateral = Math.cos(angle) * (tunnel.halfWidth + 0.25);
+          const height = Math.sin(angle) * tunnel.height;
+          positions.push(
+            sample.x + sample.rx * lateral,
+            sample.y + height,
+            sample.z + sample.rz * lateral,
+          );
+        }
+      }
+      const rowSize = angularSegments + 1;
+      for (let row = 0; row < longitudinalSegments; row++) {
+        for (let column = 0; column < angularSegments; column++) {
+          const a = row * rowSize + column;
+          const b = (row + 1) * rowSize + column;
+          const cc = b + 1;
+          const d = a + 1;
+          indices.push(a, b, cc, a, cc, d);
+        }
+      }
+      const tunnelGeo = new THREE.BufferGeometry();
+      tunnelGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      tunnelGeo.setIndex(indices);
+      tunnelGeo.computeVertexNormals();
+      const tunnelMesh = new THREE.Mesh(tunnelGeo, tunnelInteriorMat);
+      tunnelMesh.receiveShadow = true;
+      tunnelMesh.castShadow = !isSoftwareGl;
+      group.add(tunnelMesh);
+      disposables.push(tunnelGeo);
+
+      // A subtle neon ceiling strip helps the player read tunnel depth.
+      const lampGeo = new THREE.BoxGeometry(0.34, 0.16, tunnel.halfWidth * 1.45);
+      const lampMat = new THREE.MeshBasicMaterial({ color: track.accentHex });
+      disposables.push(lampGeo, lampMat);
+      for (let s = tunnel.startS + 8; s < tunnel.endS; s += 12) {
+        const sample = sampleTrackAtS(track, s);
+        const lamp = new THREE.Mesh(lampGeo, lampMat);
+        lamp.position.set(sample.x, sample.y + tunnel.height - 0.45, sample.z);
+        lamp.rotation.y = Math.atan2(sample.tx, sample.tz);
+        group.add(lamp);
+      }
+    }
+  }
+  disposables.push(terrainMat);
+
+  const updateTerrainLod = (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => {
+    const cameraA = camera.position;
+    const cameraB = secondaryCamera?.position;
+    for (const sector of terrainSectors) {
+      const dxA = Math.max(sector.minX - cameraA.x, 0, cameraA.x - sector.maxX);
+      const dzA = Math.max(sector.minZ - cameraA.z, 0, cameraA.z - sector.maxZ);
+      const primaryDistance = Math.hypot(dxA, dzA);
+      let nearestDistance = primaryDistance;
+      if (cameraB) {
+        const dxB = Math.max(sector.minX - cameraB.x, 0, cameraB.x - sector.maxX);
+        const dzB = Math.max(sector.minZ - cameraB.z, 0, cameraB.z - sector.maxZ);
+        nearestDistance = Math.min(nearestDistance, Math.hypot(dxB, dzB));
+      }
+      const selectedTier = chooseTerrainLodTier(nearestDistance, sector.currentTier);
+      // Keep the river valley at least medium detail, even when it is far
+      // from both cameras, so its banks do not collapse into large triangles.
+      const nextTier = sector.hasRiverChannel && selectedTier === 'low' ? 'medium' : selectedTier;
+      if (nextTier === sector.currentTier) continue;
+      const previousMesh = sector.meshes[sector.currentTier];
+      const nextMesh = sector.meshes[nextTier];
+      if (!nextMesh) continue;
+      if (previousMesh) previousMesh.visible = false;
+      nextMesh.visible = true;
+      sector.currentTier = nextTier;
+    }
+  };
 
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
   const waterSet = getWaterMaps(track.biome, pbrOpts);
+
+  // Keep a lightweight PBR water material for the coastal fallback; the
+  // curved river geometry is only present on the coastal-river-valley track.
+  const riverNormalMap = waterSet.normalMap.clone();
+  riverNormalMap.repeat.set(1, 1);
   const waterMat = new THREE.MeshStandardMaterial({
-    map: waterSet.map,
-    normalMap: waterSet.normalMap,
-    roughnessMap: waterSet.roughnessMap,
-    normalScale: new THREE.Vector2(waterSet.normalScale, waterSet.normalScale),
-    color: 0xffffff,
-    roughness: 1,
-    metalness: 0.38,
-    emissive: isNight ? '#0c4a6e' : '#0284c7',
-    emissiveIntensity: isNight ? 0.35 : 0.14,
+    normalMap: riverNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    // Vertex colors describe the shallow-to-deep water gradient.
+    color: '#ffffff',
+    roughness: 0.48,
+    metalness: isNight ? 0.12 : 0.04,
+    emissive: isNight ? '#073c68' : '#07506b',
+    emissiveIntensity: isNight ? 0.1 : 0.02,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    // Keep the river surface one-sided so a camera below water does not see
+    // a full-screen sheet from the underside.
+    side: THREE.FrontSide,
   });
-  disposables.push(waterMat);
 
-  const riverCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-250, 0.09, -112),
-    new THREE.Vector3(-90, 0.09, -45),
-    new THREE.Vector3(-5, 0.09, 12),
-    new THREE.Vector3(75, 0.09, 70),
-    new THREE.Vector3(190, 0.09, 125),
-  ]);
-  const riverGeo = new THREE.TubeGeometry(riverCurve, 52, 11.5, 6, false);
-  riverGeo.scale(1, 0.02, 1);
-  const riverMesh = new THREE.Mesh(riverGeo, waterMat);
-  riverMesh.position.y = 0.07;
-  group.add(riverMesh);
-  disposables.push(riverGeo);
+  if (hasRiverChannel) {
+    const riverBedSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+    const riverBedMap = riverBedSet.map.clone();
+    const riverBedNormalMap = riverBedSet.normalMap.clone();
+    const riverBedRoughnessMap = riverBedSet.roughnessMap.clone();
+    riverBedMap.repeat.set(1, 1);
+    riverBedNormalMap.repeat.set(1, 1);
+    riverBedRoughnessMap.repeat.set(1, 1);
 
-  if (!isNight) {
-    const seaGeo = new THREE.PlaneGeometry(250, 580);
-    seaGeo.rotateX(-Math.PI / 2);
-    const seaMesh = new THREE.Mesh(seaGeo, waterMat);
-    seaMesh.position.set(225, 0.08, 0);
-    group.add(seaMesh);
-    disposables.push(seaGeo);
+    const riverBedGeo = buildRiverBedGeometry(
+      riverCurve,
+      baseTerrainHeightAt,
+      isSoftwareGl ? 144 : 208,
+      isNight,
+    );
+    const riverBedMat = new THREE.MeshStandardMaterial({
+      map: riverBedMap,
+      normalMap: riverBedNormalMap,
+      roughnessMap: riverBedRoughnessMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      color: isNight ? '#6b88a2' : '#d3c18c',
+      roughness: 0.96,
+      metalness: 0,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const riverBedMesh = new THREE.Mesh(riverBedGeo, riverBedMat);
+    riverBedMesh.renderOrder = 1;
+    riverBedMesh.receiveShadow = true;
+    group.add(riverBedMesh);
+    disposables.push(riverBedGeo, riverBedMap, riverBedNormalMap, riverBedRoughnessMap, riverBedMat);
 
+    const riverGeo = buildRiverSurfaceGeometry(
+      riverCurve,
+      isSoftwareGl ? 144 : 208,
+      isNight,
+      baseTerrainHeightAt,
+    );
+    const riverMesh = new THREE.Mesh(riverGeo, waterMat);
+    riverMesh.renderOrder = 2;
+    riverMesh.receiveShadow = true;
+    group.add(riverMesh);
+    disposables.push(riverGeo);
+  }
+  disposables.push(riverNormalMap, waterMat);
+
+  let coastalWater: Water | null = null;
+  if (hasCoastline) {
     const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
     const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
-    const beachGeo = new THREE.PlaneGeometry(28, 580);
-    beachGeo.rotateX(-Math.PI / 2);
+    const seaGeo = buildCoastalSeaGeometry(isTouchDevice ? 40 : 72, isTouchDevice ? 60 : 96);
+    if (!isSoftwareGl) {
+      // Water's built-in mirror camera recalculates the planar reflection
+      // before each view render, so P1 and P2 receive their own reflection.
+      const reflectionResolution = isTouchDevice ? 128 : 256;
+      coastalWater = new Water(seaGeo, {
+        textureWidth: reflectionResolution,
+        textureHeight: reflectionResolution,
+        clipBias: 0.003,
+        alpha: 0.84,
+        waterNormals: waterSet.normalMap,
+        sunDirection: new THREE.Vector3(-145, 58, -175).normalize(),
+        sunColor: '#fff3d6',
+        waterColor: '#087cae',
+        distortionScale: isTouchDevice ? 3.0 : 4.2,
+        // Render the water surface from above; inspection cameras below the
+        // sea level should see the underwater scene, not the underside as a
+        // translucent blue ceiling.
+        side: THREE.FrontSide,
+        fog: true,
+      });
+      coastalWater.rotation.x = -Math.PI / 2;
+      coastalWater.position.set(225, COASTAL_WATER_LEVEL, 0);
+      coastalWater.receiveShadow = true;
+      const waterShader = coastalWater.material as THREE.ShaderMaterial;
+      if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
+      if (waterShader.uniforms.alpha) waterShader.uniforms.alpha.value = 0.84;
+      waterShader.transparent = true;
+      waterShader.depthWrite = false;
+
+      // Water performs an internal render for every active camera. Preserve
+      // the caller viewport/scissor around that pass so P1/P2 stay isolated.
+      const renderWaterReflection = coastalWater.onBeforeRender.bind(coastalWater);
+      coastalWater.onBeforeRender = (renderer, renderScene, renderCamera, geometry, material, renderGroup) => {
+        const viewport = renderer.getViewport(new THREE.Vector4());
+        const scissor = renderer.getScissor(new THREE.Vector4());
+        const scissorTest = renderer.getScissorTest();
+        renderer.setScissorTest(false);
+        renderWaterReflection(renderer, renderScene, renderCamera, geometry, material, renderGroup);
+        renderer.setViewport(viewport);
+        renderer.setScissor(scissor);
+        renderer.setScissorTest(scissorTest);
+      };
+
+      group.add(coastalWater);
+      disposables.push(coastalWater);
+    } else {
+      // Preserve a lightweight translucent sea on software renderers.
+      seaGeo.rotateX(-Math.PI / 2);
+      const fallbackSeaMat = waterMat.clone();
+      fallbackSeaMat.color.set('#087cae');
+      fallbackSeaMat.transparent = true;
+      fallbackSeaMat.opacity = 0.84;
+      fallbackSeaMat.depthWrite = false;
+      const seaMesh = new THREE.Mesh(seaGeo, fallbackSeaMat);
+      seaMesh.position.set(225, COASTAL_WATER_LEVEL, 0);
+      group.add(seaMesh);
+      disposables.push(fallbackSeaMat);
+    }
+    disposables.push(seaGeo);
+
+    // A shallow sand seabed lets the coastal water reveal depth and gives
+    // the caustics a receiving surface below the transparent water plane.
+    const seaBedGeo = buildCoastalSeaGeometry(isTouchDevice ? 40 : 72, isTouchDevice ? 60 : 96);
+    seaBedGeo.rotateX(-Math.PI / 2);
+    const seaBedMat = new THREE.MeshStandardMaterial({
+      map: sandSet.map,
+      normalMap: sandSet.normalMap,
+      roughnessMap: sandSet.roughnessMap,
+      normalScale: new THREE.Vector2(sandSet.normalScale, sandSet.normalScale),
+      color: '#a69a73',
+      roughness: 1,
+      metalness: 0,
+    });
+    waterCausticsControllers.push(
+      applyShallowWaterCaustics(seaBedMat, isTouchDevice ? 0.62 : 0.78),
+    );
+    const seaBedMesh = new THREE.Mesh(seaBedGeo, seaBedMat);
+    seaBedMesh.position.set(225, -0.42, 0);
+    seaBedMesh.receiveShadow = true;
+    group.add(seaBedMesh);
+    disposables.push(seaBedGeo, seaBedMat);
+
+    const beachGeo = buildCoastalBeachGeometry(
+      (x, z) => terrainHeightAt(x, z),
+      40,
+      isTouchDevice ? 5 : 8,
+      isTouchDevice ? 60 : 96,
+    );
     const beachMat = new THREE.MeshStandardMaterial({
       map: sandSet.map,
       normalMap: sandSet.normalMap,
@@ -677,8 +1354,12 @@ function buildBiomeScenery(
       roughness: 1,
       metalness: 0,
     });
+    waterCausticsControllers.push(
+      applyShallowWaterCaustics(beachMat, isTouchDevice ? 0.48 : 0.62),
+    );
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
-    beachMesh.position.set(106, 0.05, 0);
+    // The beach vertices are already in world X/Z and conform to terrain height.
+    beachMesh.position.set(0, 0, 0);
     beachMesh.receiveShadow = true;
     group.add(beachMesh);
     disposables.push(beachGeo, beachMat);
@@ -753,14 +1434,18 @@ function buildBiomeScenery(
   const treeCandidates: Array<{ x: number; z: number; scale: number; tint: string }> = [];
   const pinePalette = isNight
     ? ['#0f3d3e', '#134e4a', '#1e3a5f']
-    : ['#15803d', '#16a34a', '#22c55e', '#166534'];
+    : track.biome === 'alpine_snow'
+      ? ['#1e3a5f', '#36566c', '#4b687b']
+      : track.biome === 'tropical_dawn'
+        ? ['#0f6a43', '#15803d', '#22a45e', '#166534']
+        : ['#15803d', '#16a34a', '#22c55e', '#166534'];
 
   for (let i = 0; i < 165; i++) {
     const angle = i * 2.39996;
     const radius = 26 + Math.sqrt(i) * 14.5;
     const tx = Math.cos(angle) * radius;
     const tz = Math.sin(angle) * radius;
-    if (!isNight && tx > 90) continue;
+    if (track.biome === 'volcanic_dusk' || track.biome === 'coastal_day' || track.biome === 'tropical_dawn' || track.biome === 'alpine_snow') continue;
     if (!isClearOfTrack(tx, tz, track.halfWidth + 8.5)) continue;
     const distRiverApprox = Math.abs((tz - 0.55 * tx) - 10);
     if (distRiverApprox < 16) continue;
@@ -821,89 +1506,257 @@ function buildBiomeScenery(
     disposables.push(trunkGeo, trunkMat, crown1Geo, crown2Geo, crown3Geo, crownMat);
   }
 
-  // Coastal Palm Trees along the beach (day) OR Glowing Starlight Crystals (night)
-  if (!isNight) {
-    const palmPositions: Array<[number, number]> = [
-      [98, -95], [102, -55], [97, -15], [103, 25], [99, 68], [101, 108],
-    ];
+  // 3b. Trackside illuminated markers: clearer road edges and stronger night-racing depth.
+  if (track.biome === 'tropical_dawn') {
+    const canopyGeo = new THREE.SphereGeometry(1, 9, 7);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#1b7548', roughness: 0.88, vertexColors: true });
+    const canopyCount = isSoftwareGl ? 14 : 32;
+    const canopy = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyCount);
+    const canopyColors = ['#145c3a', '#237d4a', '#328d50', '#0d5135'];
+    for (let idx = 0; idx < canopyCount; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 26 + (idx % 5) * 11;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const groundY = terrainHeightAt(x, z);
+      dummy.position.set(x, groundY + 12 + (idx % 4) * 2.2, z);
+      dummy.rotation.set((idx % 3 - 1) * 0.08, idx * 0.71, idx % 2 ? 0.08 : -0.08);
+      dummy.scale.set(7 + (idx % 3), 2.2 + (idx % 2), 5.5 + (idx % 4) * 0.4);
+      dummy.updateMatrix();
+      canopy.setMatrixAt(idx, dummy.matrix);
+      canopy.setColorAt(idx, tmpColor.set(canopyColors[idx % canopyColors.length]));
+    }
+    canopy.instanceMatrix.needsUpdate = true;
+    if (canopy.instanceColor) canopy.instanceColor.needsUpdate = true;
+    canopy.computeBoundingSphere();
+    canopy.castShadow = !isSoftwareGl;
+    group.add(canopy);
+    disposables.push(canopyGeo, canopyMat);
+  }
+  // Instanced meshes keep the extra scenery inexpensive on mobile GPUs.
+  const markerCount = Math.min(56, Math.floor(samples.length / 7));
+  const markerGeo = new THREE.CylinderGeometry(0.16, 0.23, 1.35, 6);
+  const markerMat = new THREE.MeshStandardMaterial({
+    color: isNight ? '#1e293b' : '#334155',
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+  const markerGlowGeo = new THREE.SphereGeometry(0.24, 8, 6);
+  const markerGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: isNight ? '#38bdf8' : '#f97316',
+    emissiveIntensity: isNight ? 1.8 : 0.55,
+    roughness: 0.35,
+  });
+  const roadsidePosts = new THREE.InstancedMesh(markerGeo, markerMat, markerCount * 2);
+  const roadsideLights = new THREE.InstancedMesh(markerGlowGeo, markerGlowMat, markerCount * 2);
+  for (let i = 0; i < markerCount; i++) {
+    const sample = samples[Math.floor((i / markerCount) * samples.length)];
+    for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
+      const side = sideIndex === 0 ? -1 : 1;
+      const idx = i * 2 + sideIndex;
+      const lateral = side * (track.halfWidth + 2.15);
+      const x = sample.x + sample.rx * lateral;
+      const y = sample.y + sample.ry * lateral;
+      const z = sample.z + sample.rz * lateral;
+      dummy.position.set(x, y + 0.68, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      roadsidePosts.setMatrixAt(idx, dummy.matrix);
+      dummy.position.set(x, y + 1.42, z);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      roadsideLights.setMatrixAt(idx, dummy.matrix);
+    }
+  }
+  roadsidePosts.instanceMatrix.needsUpdate = true;
+  roadsideLights.instanceMatrix.needsUpdate = true;
+  roadsidePosts.castShadow = !isSoftwareGl;
+  roadsidePosts.receiveShadow = true;
+  roadsideLights.frustumCulled = false;
+  group.add(roadsidePosts, roadsideLights);
+  disposables.push(markerGeo, markerMat, markerGlowGeo, markerGlowMat);
+
+  // Biome-specific scenery silhouettes, instanced to keep draw calls low.
+  // Selected Poly Haven CC0 assets add real scanned forms without blocking the renderer.
+  if (track.biome === 'tropical_dawn') {
+    addPolyHavenScatter('fern_02', reducedPropBudget ? 2 : 7, 3.1, 313);
+    addPolyHavenScatter('anthurium_botany_01', reducedPropBudget ? 2 : 5, 2.3, 317);
+  } else if (track.biome === 'volcanic_dusk') {
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 6.5, 809);
+  } else if (track.biome === 'alpine_snow') {
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 5.2, 907);
+  } else if (track.biome === 'coastal_day') {
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 4.2, 211);
+  }
+  if (track.biome === 'coastal_day' || track.biome === 'tropical_dawn') {
     const palmEntries: Array<{ x: number; z: number; lean: number }> = [];
-    palmPositions.forEach(([px, pz], idx) => {
-      if (!isClearOfTrack(px, pz, track.halfWidth + 7)) return;
-      palmEntries.push({ x: px, z: pz, lean: (idx % 2 === 0 ? 1 : -1) * 0.12 });
-    });
+    const count = track.biome === 'tropical_dawn' ? 34 : 18;
+    for (let idx = 0; idx < count; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 145 + (idx % 5) * 24;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 10)) continue;
+      palmEntries.push({ x, z, lean: (idx % 2 === 0 ? 1 : -1) * 0.12 });
+    }
     if (palmEntries.length > 0) {
-      const pTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
-      const pTrunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
+      const trunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
       const frondGeo = new THREE.ConeGeometry(1.1, 4.8, 5);
       frondGeo.rotateX(Math.PI * 0.42);
-      const frondMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.65 });
-
-      const trunkMesh = new THREE.InstancedMesh(pTrunkGeo, pTrunkMat, palmEntries.length);
-      const frondMesh = new THREE.InstancedMesh(frondGeo, frondMat, palmEntries.length * 5);
-
-      let frondIdx = 0;
-      palmEntries.forEach((p, idx) => {
-        dummy.position.set(p.x, 4.2, p.z);
-        dummy.rotation.set(0, 0, p.lean);
+      const frondMat = new THREE.MeshStandardMaterial({
+        color: track.biome === 'tropical_dawn' ? '#16834b' : '#22c55e',
+        roughness: 0.65,
+      });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmEntries.length);
+      const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmEntries.length * 5);
+      let frondIndex = 0;
+      palmEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + 4.2, entry.z);
+        dummy.rotation.set(0, 0, entry.lean);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        trunkMesh.setMatrixAt(idx, dummy.matrix);
-
+        trunks.setMatrixAt(idx, dummy.matrix);
         for (let f = 0; f < 5; f++) {
-          const a = (f / 5) * Math.PI * 2;
-          dummy.position.set(p.x + Math.cos(a) * 1.8, 8.2, p.z + Math.sin(a) * 1.8);
-          dummy.rotation.set(0, -a + Math.PI / 2, 0);
+          const angle = (f / 5) * Math.PI * 2;
+          dummy.position.set(entry.x + Math.cos(angle) * 1.8, groundY + 8.2, entry.z + Math.sin(angle) * 1.8);
+          dummy.rotation.set(0, -angle + Math.PI / 2, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          frondMesh.setMatrixAt(frondIdx++, dummy.matrix);
+          fronds.setMatrixAt(frondIndex++, dummy.matrix);
         }
       });
-
-      [trunkMesh, frondMesh].forEach((m) => {
-        m.instanceMatrix.needsUpdate = true;
-        m.computeBoundingSphere();
-        m.castShadow = !isSoftwareGl;
-        m.receiveShadow = true;
-        group.add(m);
+      [trunks, fronds].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        group.add(mesh);
       });
-      disposables.push(pTrunkGeo, pTrunkMat, frondGeo, frondMat);
+      disposables.push(trunkGeo, trunkMat, frondGeo, frondMat);
+    }
+  } else if (track.biome === 'alpine_snow') {
+    const treeEntries: Array<{ x: number; z: number; height: number }> = [];
+    for (let idx = 0; idx < 64; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 150 + (idx % 8) * 17;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 12)) continue;
+      treeEntries.push({ x, z, height: 6 + (idx % 5) * 1.4 });
+    }
+    if (treeEntries.length > 0) {
+      const trunkGeo = new THREE.CylinderGeometry(0.28, 0.48, 1, 7);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#634a3d', roughness: 0.9 });
+      const pineGeo = new THREE.ConeGeometry(1, 1, 7);
+      const pineMat = new THREE.MeshStandardMaterial({ color: '#28536a', roughness: 0.88 });
+      const snowMat = new THREE.MeshStandardMaterial({ color: '#e7f4fb', roughness: 0.82 });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeEntries.length);
+      const pines = new THREE.InstancedMesh(pineGeo, pineMat, treeEntries.length);
+      const snowCaps = new THREE.InstancedMesh(pineGeo, snowMat, treeEntries.length);
+      treeEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + entry.height * 0.22, entry.z);
+        dummy.scale.set(1, entry.height * 0.44, 1);
+        dummy.rotation.set(0, idx * 0.37, 0);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(idx, dummy.matrix);
+        dummy.position.set(entry.x, groundY + entry.height * 0.53, entry.z);
+        dummy.scale.set(2.2, entry.height * 0.78, 2.2);
+        dummy.updateMatrix();
+        pines.setMatrixAt(idx, dummy.matrix);
+        dummy.position.y = groundY + entry.height * 0.68;
+        dummy.scale.set(1.55, entry.height * 0.55, 1.55);
+        dummy.updateMatrix();
+        snowCaps.setMatrixAt(idx, dummy.matrix);
+      });
+      [trunks, pines, snowCaps].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      });
+      disposables.push(trunkGeo, trunkMat, pineGeo, pineMat, snowMat);
+    }
+  } else if (track.biome === 'volcanic_dusk') {
+    const basaltEntries: Array<{ x: number; z: number; height: number; radius: number }> = [];
+    for (let idx = 0; idx < 58; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 152 + (idx % 7) * 19;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 13)) continue;
+      basaltEntries.push({
+        x, z,
+        height: 7 + (idx % 6) * 2.2,
+        radius: 1.4 + (idx % 3) * 0.35,
+      });
+    }
+    if (basaltEntries.length > 0) {
+      const basaltGeo = new THREE.CylinderGeometry(0.42, 1, 1, 6);
+      const basaltMat = new THREE.MeshStandardMaterial({ color: '#594047', roughness: 0.94, metalness: 0.08 });
+      const glowGeo = new THREE.ConeGeometry(0.34, 1, 6);
+      const glowMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
+      const basalt = new THREE.InstancedMesh(basaltGeo, basaltMat, basaltEntries.length);
+      const glow = new THREE.InstancedMesh(glowGeo, glowMat, basaltEntries.length);
+      basaltEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + entry.height * 0.5, entry.z);
+        dummy.scale.set(entry.radius, entry.height, entry.radius);
+        dummy.rotation.set(0, idx * 0.83, 0);
+        dummy.updateMatrix();
+        basalt.setMatrixAt(idx, dummy.matrix);
+        dummy.position.y = groundY + entry.height * 0.92;
+        dummy.scale.set(entry.radius * 0.22, entry.height * 0.12, entry.radius * 0.22);
+        dummy.updateMatrix();
+        glow.setMatrixAt(idx, dummy.matrix);
+      });
+      [basalt, glow].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        group.add(mesh);
+      });
+      disposables.push(basaltGeo, basaltMat, glowGeo, glowMat);
     }
   } else {
-    // Glowing Starlight Crystals around the night open field
+    // Glowing Starlight Crystals around the night open field.
     const crystalCoords: Array<[number, number, number, string]> = [];
     const crystalPalette = ['#38bdf8', '#a78bfa', '#22d3ee', '#f472b6'];
-    for (let i = 0; i < 42; i++) {
-      const a = i * 2.17;
-      const rad = 36 + Math.sqrt(i) * 17;
-      const cx = Math.cos(a) * rad;
-      const cz = Math.sin(a) * rad;
-      if (!isClearOfTrack(cx, cz, track.halfWidth + 8)) continue;
-      if (Math.abs((cz - 0.55 * cx) - 10) < 16) continue;
-      crystalCoords.push([cx, cz, 1.0 + (i % 4) * 0.45, crystalPalette[i % crystalPalette.length]]);
+    for (let idx = 0; idx < 42; idx++) {
+      const angle = idx * 2.17;
+      const radius = 36 + Math.sqrt(idx) * 17;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 8)) continue;
+      if (Math.abs((z - 0.55 * x) - 10) < 16) continue;
+      crystalCoords.push([x, z, 1 + (idx % 4) * 0.45, crystalPalette[idx % crystalPalette.length]]);
     }
     if (crystalCoords.length > 0) {
-      const crysGeo = new THREE.ConeGeometry(0.95, 4.2, 6);
-      const crysMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: '#38bdf8',
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-        metalness: 0.3,
+      const crystalGeo = new THREE.ConeGeometry(0.95, 4.2, 6);
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, emissive: '#38bdf8', emissiveIntensity: 0.65,
+        roughness: 0.2, metalness: 0.3,
       });
-      const crysMesh = new THREE.InstancedMesh(crysGeo, crysMat, crystalCoords.length);
-      crystalCoords.forEach(([cx, cz, s, col], i) => {
-        dummy.position.set(cx, 2.0 * s, cz);
-        dummy.rotation.set(0.08 * ((i % 3) - 1), i * 0.9, 0.08 * ((i % 2) - 0.5));
-        dummy.scale.set(s, s, s);
+      const crystals = new THREE.InstancedMesh(crystalGeo, crystalMat, crystalCoords.length);
+      crystalCoords.forEach(([x, z, scale, color], idx) => {
+        const groundY = terrainHeightAt(x, z);
+        dummy.position.set(x, groundY + 2 * scale, z);
+        dummy.rotation.set(0.08 * ((idx % 3) - 1), idx * 0.9, 0.08 * ((idx % 2) - 0.5));
+        dummy.scale.set(scale, scale, scale);
         dummy.updateMatrix();
-        crysMesh.setMatrixAt(i, dummy.matrix);
-        crysMesh.setColorAt(i, tmpColor.set(col));
+        crystals.setMatrixAt(idx, dummy.matrix);
+        crystals.setColorAt(idx, tmpColor.set(color));
       });
-      crysMesh.instanceMatrix.needsUpdate = true;
-      if (crysMesh.instanceColor) crysMesh.instanceColor.needsUpdate = true;
-      crysMesh.computeBoundingSphere();
-      group.add(crysMesh);
-      disposables.push(crysGeo, crysMat);
+      crystals.instanceMatrix.needsUpdate = true;
+      if (crystals.instanceColor) crystals.instanceColor.needsUpdate = true;
+      crystals.computeBoundingSphere();
+      group.add(crystals);
+      disposables.push(crystalGeo, crystalMat);
     }
   }
 
@@ -924,14 +1777,16 @@ function buildBiomeScenery(
         { x: 125, z: 76, w: 18, h: 24, d: 16, color: '#312e81' },
         { x: 0, z: -115, w: 24, h: 32, d: 18, color: '#1e293b' },
       ]
-    : [
-        { x: -130, z: -85, w: 18, h: 30, d: 18, color: '#ef4444' },
-        { x: -108, z: -96, w: 14, h: 20, d: 14, color: '#f59e0b' },
-        { x: -132, z: 70, w: 20, h: 36, d: 18, color: '#3b82f6' },
-        { x: -108, z: 86, w: 14, h: 20, d: 14, color: '#ec4899' },
-        { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
-        { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
-      ];
+    : track.biome === 'coastal_day'
+      ? [
+          { x: -130, z: -85, w: 18, h: 30, d: 18, color: '#ef4444' },
+          { x: -108, z: -96, w: 14, h: 20, d: 14, color: '#f59e0b' },
+          { x: -132, z: 70, w: 20, h: 36, d: 18, color: '#3b82f6' },
+          { x: -108, z: 86, w: 14, h: 20, d: 14, color: '#ec4899' },
+          { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
+          { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
+        ]
+: [];
 
   const roofMat = new THREE.MeshStandardMaterial({
     color: isNight ? '#38bdf8' : '#f8fafc',
@@ -999,7 +1854,7 @@ function buildBiomeScenery(
 
   // Coastal Ferris Wheel Landmark on the day horizon
   let ferrisWheel: THREE.Group | null = null;
-  if (!isNight && isClearOfTrack(-126, 10, track.halfWidth + 14)) {
+  if (track.biome === 'coastal_day' && isClearOfTrack(-126, 10, track.halfWidth + 14)) {
     const fwBaseMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4, metalness: 0.3 });
     const fwRimMat = new THREE.MeshStandardMaterial({ color: '#ff5a00', roughness: 0.3 });
     const fwCarMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.3 });
@@ -1063,8 +1918,13 @@ function buildBiomeScenery(
   // 5. Giant Hot Wheels Mega Stunt Arches with Checkered & Neon Trim
   const archRingGeo = new THREE.TorusGeometry(22, 1.5, 14, 48, Math.PI);
   const archTrimGeo = new THREE.TorusGeometry(23.6, 0.42, 8, 48, Math.PI);
+  const archBiomeColor =
+    track.biome === 'starry_night' ? '#3455a4' :
+      track.biome === 'volcanic_dusk' ? '#692f34' :
+      track.biome === 'alpine_snow' ? '#a6d6e9' :
+      track.biome === 'tropical_dawn' ? '#167b50' : '#ff5a00';
   const archRingMat = new THREE.MeshPhysicalMaterial({
-    color: '#ff5a00',
+    color: archBiomeColor,
     roughness: 0.26,
     metalness: 0.14,
     clearcoat: 0.8,
@@ -1072,7 +1932,10 @@ function buildBiomeScenery(
     emissiveIntensity: isNight ? 0.45 : 0,
   });
   const archTrimMat = new THREE.MeshBasicMaterial({
-    color: isNight ? '#38bdf8' : '#fde047',
+    color: track.biome === 'volcanic_dusk' ? '#fb923c' :
+      track.biome === 'alpine_snow' ? '#ffffff' :
+      track.biome === 'tropical_dawn' ? '#a3e635' :
+      isNight ? '#38bdf8' : '#fde047',
   });
 
   const arch1 = new THREE.Group();
@@ -1087,29 +1950,154 @@ function buildBiomeScenery(
   group.add(arch1, arch2);
   disposables.push(archRingGeo, archTrimGeo, archRingMat, archTrimMat);
 
-  return { waterMat, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat };
+  const updateWaterCaustics = (time: number) => {
+    waterCausticsControllers.forEach((controller) => controller.setTime(time));
+  };
+  if (track.biome === 'tropical_dawn') {
+    // Broken jungle temple fragments, not another city skyline.
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#657a52', roughness: 0.97, metalness: 0,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#356b45', roughness: 1,
+    });
+    const pillarGeo = new THREE.BoxGeometry(2.6, 9, 2.8);
+    const lintelGeo = new THREE.BoxGeometry(13, 2.6, 3.4);
+    const fallenGeo = new THREE.BoxGeometry(7.5, 1.8, 2.4);
+    for (let idx = 0; idx < 4; idx++) {
+      const angle = idx * (Math.PI * 2 / 4) + 0.45;
+      const radius = maxTrackExtent + 36 + (idx % 2) * 15;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 19)) continue;
+      const baseY = terrainHeightAt(x, z);
+      const rotation = -angle + Math.PI * 0.5;
+      const left = new THREE.Mesh(pillarGeo, stoneMat);
+      const right = new THREE.Mesh(pillarGeo, stoneMat);
+      left.position.set(x - 4.8, baseY + 4.5, z);
+      right.position.set(x + 4.8, baseY + 4.5, z);
+      left.rotation.y = rotation;
+      right.rotation.y = rotation;
+      const lintel = new THREE.Mesh(lintelGeo, stoneMat);
+      lintel.position.set(x, baseY + 9.7, z);
+      lintel.rotation.y = rotation;
+      const fallen = new THREE.Mesh(fallenGeo, mossMat);
+      fallen.position.set(x + (idx % 2 ? 3.4 : -3.4), baseY + 0.95, z + 5.1);
+      fallen.rotation.set(0.15, rotation + 0.32, 0.2);
+      group.add(left, right, lintel, fallen);
+    }
+    disposables.push(stoneMat, mossMat, pillarGeo, lintelGeo, fallenGeo);
+  }
+
+  if (track.biome === 'volcanic_dusk' && track.routeStyle !== 'spiral' &&
+      isClearOfTrack(0, 0, track.halfWidth + 28)) {
+    const baseY = terrainHeightAt(0, 0);
+    const volcanoMat = new THREE.MeshStandardMaterial({ color: '#30242d', roughness: 0.96, metalness: 0.08 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: '#733d3b', roughness: 0.9, emissive: '#4b1716', emissiveIntensity: 0.22 });
+    const lavaMat = new THREE.MeshBasicMaterial({ color: '#ff6a22', toneMapped: false });
+    const wallGeo = new THREE.CylinderGeometry(13, 43, 50, 18, 1, true);
+    const wall = new THREE.Mesh(wallGeo, volcanoMat);
+    wall.position.set(0, baseY + 25, 0);
+    wall.castShadow = !isSoftwareGl;
+    wall.receiveShadow = true;
+    const rimGeo = new THREE.TorusGeometry(13, 2.3, 8, 32);
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, baseY + 50, 0);
+    const lavaGeo = new THREE.CircleGeometry(10.8, 32);
+    const lava = new THREE.Mesh(lavaGeo, lavaMat);
+    lava.rotation.x = -Math.PI / 2;
+    lava.position.set(0, baseY + 48.8, 0);
+    group.add(wall, rim, lava);
+    disposables.push(volcanoMat, rimMat, lavaMat, wallGeo, rimGeo, lavaGeo);
+  }
+
+  if (track.biome === 'alpine_snow') {
+    const peakGeo = new THREE.ConeGeometry(1, 1, 7);
+    const peakMat = new THREE.MeshStandardMaterial({ color: '#5a7181', roughness: 0.95 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: '#f3fbff', roughness: 0.86, emissive: '#cceeff', emissiveIntensity: 0.05 });
+    for (let idx = 0; idx < 9; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 32 + (idx % 4) * 13;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 15)) continue;
+      const baseY = terrainHeightAt(x, z);
+      const height = 30 + (idx % 4) * 12;
+      const width = 15 + (idx % 3) * 5;
+      const peak = new THREE.Mesh(peakGeo, peakMat);
+      peak.position.set(x, baseY + height * 0.5, z);
+      peak.scale.set(width, height, width);
+      peak.rotation.y = idx * 0.6;
+      const cap = new THREE.Mesh(peakGeo, snowMat);
+      cap.position.set(x, baseY + height * 0.83, z);
+      cap.scale.set(width * 0.74, height * 0.46, width * 0.74);
+      cap.rotation.y = idx * 0.6;
+      peak.castShadow = !isSoftwareGl;
+      cap.castShadow = !isSoftwareGl;
+      group.add(peak, cap);
+    }
+    disposables.push(peakGeo, peakMat, snowMat);
+    const iceGeo = new THREE.OctahedronGeometry(1, 0);
+    const iceMat = new THREE.MeshPhysicalMaterial({ color: '#bdefff', roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.72, clearcoat: 1, emissive: '#4aa8ce', emissiveIntensity: 0.16 });
+    for (let idx = 0; idx < 18; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 15 + (idx % 5) * 9;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 13)) continue;
+      const size = 1.4 + (idx % 4) * 0.55;
+      const crystal = new THREE.Mesh(iceGeo, iceMat);
+      crystal.position.set(x, terrainHeightAt(x, z) + size * 1.3, z);
+      crystal.scale.set(size * 0.72, size * 1.8, size * 0.72);
+      crystal.rotation.y = idx * 0.8;
+      group.add(crystal);
+    }
+    disposables.push(iceGeo, iceMat);
+  }
+
+  if (track.biome === 'starry_night') {
+    const planetGeo = new THREE.SphereGeometry(20, 24, 18);
+    const planetMat = new THREE.MeshStandardMaterial({ color: '#443f83', roughness: 0.86, metalness: 0.06, emissive: '#251e62', emissiveIntensity: 0.38 });
+    const planet = new THREE.Mesh(planetGeo, planetMat);
+    planet.position.set(-maxTrackExtent * 0.66, 78, -maxTrackExtent * 0.48);
+    const orbitGeo = new THREE.TorusGeometry(27, 0.8, 8, 64);
+    const orbitMat = new THREE.MeshBasicMaterial({ color: '#60a5fa', transparent: true, opacity: 0.72 });
+    const orbit = new THREE.Mesh(orbitGeo, orbitMat);
+    orbit.position.copy(planet.position);
+    orbit.rotation.set(0.32, 0.1, 0.55);
+    group.add(planet, orbit);
+    disposables.push(planetGeo, planetMat, orbitGeo, orbitMat);
+  }
+
+  return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod, updateWaterCaustics };
 }
 
 export function buildTrackAndEnvironment(
   track: TrackDef,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
+  isTouchDevice = false,
 ): TrackSceneObjects {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
   const {
     waterMat: waterMaterial,
+    coastalWater,
     ferrisWheel,
     skyDomeMat,
     starMat,
     beamMat,
     sunMat,
+    updateTerrainLod,
+    updateWaterCaustics,
   } = buildBiomeScenery(
     track,
     group,
     maxAnisotropy,
     isSoftwareGl,
+    isTouchDevice,
     disposables,
   );
 
@@ -1123,6 +2111,55 @@ export function buildTrackAndEnvironment(
   const deckNormals: number[] = [];
   const deckUvs: number[] = [];
   const deckIndices: number[] = [];
+  const jumpGates = track.jumpGates ?? [];
+  const isJumpGapSegment = (s: number): boolean =>
+    jumpGates.some((gate) => s >= gate.gapStartS && s <= gate.gapEndS);
+
+  // Spiral circuits wrap around a substantial landmark so the elevation
+  // changes read as a real structure rather than a floating ribbon.
+  if (track.routeStyle === 'spiral') {
+    const minTrackY = Math.min(...samples.map((sample) => sample.y));
+    const maxTrackY = Math.max(...samples.map((sample) => sample.y));
+    const towerBase = minTrackY - 5;
+    const towerTop = maxTrackY + 17;
+    const towerHeight = towerTop - towerBase;
+    const tower = new THREE.Group();
+    const coreMat = new THREE.MeshPhysicalMaterial({
+      color: track.biome === 'volcanic_dusk' ? '#4b3032' :
+        track.biome === 'alpine_snow' ? '#7b94a5' : '#26364e',
+      roughness: 0.38,
+      metalness: 0.48,
+      clearcoat: 0.8,
+      emissive: track.biome === 'volcanic_dusk' ? '#5c241d' : '#0b2945',
+      emissiveIntensity: 0.22,
+    });
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: track.accentHex,
+      emissive: track.accentHex,
+      emissiveIntensity: 0.85,
+      metalness: 0.35,
+      roughness: 0.24,
+    });
+    const coreGeo = new THREE.CylinderGeometry(10.5, 15.5, towerHeight, 24, 2, false);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.y = towerBase + towerHeight * 0.5;
+    core.castShadow = !isSoftwareGl;
+    core.receiveShadow = true;
+    tower.add(core);
+    const ringGeo = new THREE.TorusGeometry(13.2, 0.48, 8, 48);
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = towerBase + towerHeight * (0.24 + i * 0.19);
+      tower.add(ring);
+    }
+    const beaconGeo = new THREE.ConeGeometry(5.2, 8.5, 12);
+    const beacon = new THREE.Mesh(beaconGeo, ringMat);
+    beacon.position.y = towerTop + 4;
+    tower.add(beacon);
+    group.add(tower);
+    disposables.push(coreGeo, coreMat, ringGeo, beaconGeo, ringMat);
+  }
 
   for (let i = 0; i <= n; i++) {
     const s = samples[i % n];
@@ -1154,6 +2191,7 @@ export function buildTrackAndEnvironment(
   }
 
   for (let i = 0; i < n; i++) {
+    if (isJumpGapSegment(samples[i].s)) continue;
     const a = i * 4;
     const b = (i + 1) * 4;
     deckIndices.push(a + 0, a + 1, b + 1, a + 0, b + 1, b + 0);
@@ -1166,6 +2204,8 @@ export function buildTrackAndEnvironment(
   deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3));
   deckGeo.setAttribute('normal', new THREE.Float32BufferAttribute(deckNormals, 3));
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUvs, 2));
+  // three.js samples aoMap from uv2; mirror the deck UVs for Poly Haven AO maps.
+  deckGeo.setAttribute('uv2', deckGeo.attributes.uv.clone());
   deckGeo.setIndex(deckIndices);
   deckGeo.computeVertexNormals();
 
@@ -1180,6 +2220,8 @@ export function buildTrackAndEnvironment(
     map: trackSet.map,
     normalMap: trackSet.normalMap,
     roughnessMap: trackSet.roughnessMap,
+    aoMap: trackSet.aoMap,
+    aoMapIntensity: trackSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(trackSet.normalScale, trackSet.normalScale),
     color: 0xffffff,
     roughness: 1,
@@ -1199,32 +2241,35 @@ export function buildTrackAndEnvironment(
   const railHeight = 0.88;
   const railThick = 0.48;
   const railMat = new THREE.MeshPhysicalMaterial({
-    color: track.biome === 'starry_night' ? '#0284c7' : '#0066e6',
+    color: track.accentHex,
     roughness: 0.22,
     metalness: 0.14,
     clearcoat: 0.78,
-    emissive: track.biome === 'starry_night' ? '#0369a1' : '#000000',
-    emissiveIntensity: track.biome === 'starry_night' ? 0.35 : 0,
+    emissive: track.biome === 'starry_night' || track.biome === 'volcanic_dusk'
+      ? track.accentHex
+      : '#000000',
+    emissiveIntensity: track.biome === 'starry_night' || track.biome === 'volcanic_dusk' ? 0.28 : 0,
   });
   const neonPipeMat = new THREE.MeshBasicMaterial({
-    color: track.biome === 'starry_night' ? '#38bdf8' : '#bae6fd',
+    color: track.accentHex,
   });
   disposables.push(railMat, neonPipeMat);
 
   [-1, 1].forEach((side) => {
     const rPos: number[] = [];
     const rIdx: number[] = [];
-    const pipePts: THREE.Vector3[] = [];
+    const pipeRuns: THREE.Vector3[][] = [];
+    let activePipeRun: THREE.Vector3[] = [];
     const innerOff = side * (hw - 0.15);
     const outerOff = side * (hw + railThick);
     const midOff = (innerOff + outerOff) * 0.5;
 
     for (let i = 0; i <= n; i++) {
       const s = samples[i % n];
+      const inGap = i < n && isJumpGapSegment(s.s);
       const v0x = s.x + s.rx * innerOff;
       const v0y = s.y + s.ry * innerOff;
       const v0z = s.z + s.rz * innerOff;
-
       const v1x = s.x + s.rx * outerOff;
       const v1y = s.y + s.ry * outerOff;
       const v1z = s.z + s.rz * outerOff;
@@ -1234,8 +2279,11 @@ export function buildTrackAndEnvironment(
       rPos.push(v1x + s.ux * railHeight, v1y + s.uy * railHeight, v1z + s.uz * railHeight);
       rPos.push(v0x + s.ux * railHeight, v0y + s.uy * railHeight, v0z + s.uz * railHeight);
 
-      if (i < n && i % 2 === 0) {
-        pipePts.push(
+      if (inGap) {
+        if (activePipeRun.length > 1) pipeRuns.push(activePipeRun);
+        activePipeRun = [];
+      } else if (i < n && i % 2 === 0) {
+        activePipeRun.push(
           new THREE.Vector3(
             s.x + s.rx * midOff + s.ux * (railHeight + 0.08),
             s.y + s.ry * midOff + s.uy * (railHeight + 0.08),
@@ -1244,8 +2292,10 @@ export function buildTrackAndEnvironment(
         );
       }
     }
+    if (activePipeRun.length > 1) pipeRuns.push(activePipeRun);
 
     for (let i = 0; i < n; i++) {
+      if (isJumpGapSegment(samples[i].s)) continue;
       const a = i * 4;
       const b = (i + 1) * 4;
       rIdx.push(a + 3, a + 2, b + 2, a + 3, b + 2, b + 3);
@@ -1266,12 +2316,15 @@ export function buildTrackAndEnvironment(
     rMesh.castShadow = !isSoftwareGl;
     rMesh.receiveShadow = true;
     group.add(rMesh);
+    disposables.push(rGeo);
 
-    const pipeCurve = new THREE.CatmullRomCurve3(pipePts, true);
-    const pipeGeo = new THREE.TubeGeometry(pipeCurve, n, 0.11, 5, true);
-    const pipeMesh = new THREE.Mesh(pipeGeo, neonPipeMat);
-    group.add(pipeMesh);
-    disposables.push(rGeo, pipeGeo);
+    for (const pipeRun of pipeRuns) {
+      const pipeCurve = new THREE.CatmullRomCurve3(pipeRun, false, 'centripetal', 0.35);
+      const pipeGeo = new THREE.TubeGeometry(pipeCurve, Math.max(8, pipeRun.length * 3), 0.11, 5, false);
+      const pipeMesh = new THREE.Mesh(pipeGeo, neonPipeMat);
+      group.add(pipeMesh);
+      disposables.push(pipeGeo);
+    }
   });
 
   // 4. Sculpted U-Cradle Track Clips & Tapered Viaduct Support Pylons
@@ -1300,7 +2353,10 @@ export function buildTrackAndEnvironment(
     metalness: 0.28,
   });
   const clipStep = 6;
-  const clipCount = Math.floor(n / clipStep);
+  const clipSamples = samples.filter((sample, idx) =>
+    idx % clipStep === 0 && !isJumpGapSegment(sample.s),
+  );
+  const clipCount = clipSamples.length;
   const clipsMesh = new THREE.InstancedMesh(clipGeo, clipMat, clipCount);
   const dummy = new THREE.Object3D();
   const basisMat = new THREE.Matrix4();
@@ -1309,7 +2365,7 @@ export function buildTrackAndEnvironment(
   const vZ = new THREE.Vector3();
 
   for (let c = 0; c < clipCount; c++) {
-    const s = samples[c * clipStep];
+    const s = clipSamples[c];
     vX.set(-s.rx, -s.ry, -s.rz);
     vY.set(s.ux, s.uy, s.uz);
     vZ.set(s.tx, s.ty, s.tz);
@@ -1336,6 +2392,7 @@ export function buildTrackAndEnvironment(
   const pillarStep = 14;
   for (let i = 0; i < n; i += pillarStep) {
     const s = samples[i];
+    if (isJumpGapSegment(s.s)) continue;
     let blockedByLowerDeck = false;
     for (let j = 0; j < n; j += 3) {
       const other = samples[j];
@@ -1737,13 +2794,17 @@ export function buildTrackAndEnvironment(
     boostMaterials,
     hazardMeshes,
     waterMaterial,
+    coastalWater,
     ferrisWheel,
     deckMat,
     skyDomeMat,
     starMat,
     beamMat,
     sunMat,
+    updateTerrainLod,
+    updateWaterCaustics,
     dispose: () => {
+      group.userData.turboDisposed = true;
       disposables.forEach((d) => d.dispose());
     },
   };

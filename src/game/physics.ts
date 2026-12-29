@@ -5,6 +5,7 @@ import type {
   InputState,
   ItemType,
   KartPreset,
+  KartSurfaceType,
   KartSimState,
   RaceState,
   SpeedClass,
@@ -17,12 +18,162 @@ import {
   getWeatherPhysics,
   resolveWeatherAtTime,
 } from './weather.ts';
+import {
+  COASTAL_WATER_LEVEL,
+  getCoastalSeaFade,
+  getCoastalShorelineX,
+  getRiverChannelTerrainHeight,
+  getRiverSurfaceProfileAt,
+  RIVER_WATER_LEVEL,
+} from './riverGeometry';
+import { sampleTrackAwareTerrainHeight } from './terrain';
 
 export interface SpeedParams {
   maxSpeed: number;
   accel: number;
   boostBonus: number;
   aiBaseSpeed: number;
+}
+
+export const TRACK_RAIL_CLEARANCE = 0.98;
+export const TERRAIN_DRIVE_LIMIT = 285;
+
+export interface KartSurfaceSample {
+  type: KartSurfaceType;
+  depth: number;
+  groundY: number;
+}
+
+/** Surface-dependent speed, acceleration, grip and rolling resistance. */
+export function getKartSurfaceResponse(surface: KartSurfaceType, waterDepth = 0) {
+  switch (surface) {
+    case 'grass':
+      return {
+        topSpeedMultiplier: 0.74,
+        accelerationMultiplier: 0.72,
+        handlingMultiplier: 0.82,
+        slipMultiplier: 1.22,
+        coastDrag: 0.55,
+      };
+    case 'sand':
+      return {
+        topSpeedMultiplier: 0.6,
+        accelerationMultiplier: 0.58,
+        handlingMultiplier: 0.7,
+        slipMultiplier: 1.48,
+        coastDrag: 1.15,
+      };
+    case 'water': {
+      const depth = Math.max(0, Math.min(2.6, waterDepth));
+      return {
+        topSpeedMultiplier: Math.max(0.38, 0.67 - depth * 0.12),
+        accelerationMultiplier: Math.max(0.42, 0.62 - depth * 0.08),
+        handlingMultiplier: 0.68,
+        slipMultiplier: 1.7,
+        coastDrag: 1.8 + depth * 0.8,
+      };
+    }
+    default:
+      return {
+        topSpeedMultiplier: 1,
+        accelerationMultiplier: 1,
+        handlingMultiplier: 1,
+        slipMultiplier: 1,
+        coastDrag: 0,
+      };
+  }
+}
+
+/**
+ * Samples the physical surface outside the guardrail. The track stays the
+ * preferred driving surface; off-road height follows the same procedural
+ * terrain and river channel as the rendered scenery.
+ */
+export function sampleKartSurface(
+  track: TrackDef,
+  worldX: number,
+  worldZ: number,
+  lateral: number,
+  safeHalfWidth = track.halfWidth - 1.15,
+): KartSurfaceSample {
+  if (Math.abs(lateral) <= safeHalfWidth) {
+    return { type: 'track', depth: 0, groundY: 0 };
+  }
+
+  const isNight = track.biome === 'starry_night';
+  const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
+  const hasRiver = landscapeStyle === 'coastal-river-valley';
+  const river = hasRiver ? getRiverSurfaceProfileAt(worldX, worldZ) : null;
+  const isCoastal = !isNight && track.biome === 'coastal_day';
+  const inSea =
+    isCoastal &&
+    getCoastalSeaFade(worldX, worldZ) >= 0.999 &&
+    worldX <= 350 &&
+    Math.abs(worldZ) <= 290;
+  const inRiver = !!river && river.distance <= river.waterHalfWidth + 1.4;
+  const onRiverBank = !!river && river.distance <= river.bankHalfWidth + 3.5;
+  const shorelineDistance = worldX - getCoastalShorelineX(worldZ);
+  const onBeach = isCoastal &&
+    (landscapeStyle === 'coastal-river-valley' || landscapeStyle === 'coastal-cliffs') &&
+    shorelineDistance >= -38 && shorelineDistance < 0;
+
+  let type: KartSurfaceType = 'grass';
+  let depth = 0;
+  if (inRiver || inSea) {
+    type = 'water';
+    depth = inRiver ? river!.depth : 2.4;
+  } else if (onRiverBank || onBeach) {
+    type = 'sand';
+  }
+
+  const terrainOptions = {
+    isNight,
+    landscapeStyle,
+    trackSamples: track.samples,
+    trackHalfWidth: track.halfWidth,
+  };
+  let groundY = sampleTrackAwareTerrainHeight(worldX, worldZ, terrainOptions);
+  if (river) {
+    groundY = getRiverChannelTerrainHeight(groundY, worldX, river.distance, isNight, worldZ);
+  }
+
+  if (type === 'water') {
+    // Kart wheels and lower chassis dip into the water, but the vehicle keeps
+    // enough buoyancy to remain visible and controllable while crossing.
+    const waterLevel = inRiver ? RIVER_WATER_LEVEL : COASTAL_WATER_LEVEL;
+    groundY = waterLevel - Math.min(0.72, 0.18 + depth * 0.2);
+  }
+
+  // Avoid an accidental unbounded escape in the simulation's track-relative
+  // coordinate frame; the edge is still terrain, not an invisible hard wall.
+  if (Math.abs(worldX) > TERRAIN_DRIVE_LIMIT || Math.abs(worldZ) > TERRAIN_DRIVE_LIMIT) {
+    type = 'grass';
+    depth = 0;
+    groundY = sampleTrackAwareTerrainHeight(worldX, worldZ, terrainOptions);
+  }
+
+  return { type, depth, groundY };
+}
+
+export function canKartCrossTrackRail(
+  previousLateral: number,
+  nextLateral: number,
+  safeHalfWidth: number,
+  jumpY: number,
+): boolean {
+  const crossedRight = previousLateral <= safeHalfWidth && nextLateral > safeHalfWidth;
+  const crossedLeft = previousLateral >= -safeHalfWidth && nextLateral < -safeHalfWidth;
+  return (crossedRight || crossedLeft) && jumpY >= TRACK_RAIL_CLEARANCE;
+}
+
+/**
+ * Keeps steering responsive at low speed while reducing twitchiness at racing
+ * speed. Smoothstep avoids a sudden handling change around the threshold.
+ */
+export function getSpeedSteeringMultiplier(speed: number): number {
+  const t = Math.max(0, Math.min(1, (Math.abs(speed) - 12) / 32));
+  const eased = t * t * (3 - 2 * t);
+  return 1 - eased * 0.2;
 }
 
 export function getSpeedParams(speedClass: SpeedClass): SpeedParams {
@@ -111,6 +262,9 @@ export function createInitialRaceState(
       playerSlot: entry.playerSlot,
       presetIndex: presetIdx,
       s: startS,
+      lastSafeS: startS,
+      lastSafeLateral: startLat,
+      recoveryPenaltyTimer: 0,
       lateral: startLat,
       heading: 0,
       speed: 0,
@@ -153,6 +307,9 @@ export function createInitialRaceState(
       gearShiftTimer: 0,
       gearShiftDir: 1,
       impactSide: 0,
+      surfaceType: 'track',
+      waterDepth: 0,
+      surfaceGroundY: sample.y + sample.ry * startLat,
     });
   }
 
@@ -183,6 +340,51 @@ function wrapDeltaS(a: number, b: number, len: number): number {
   if (d > len * 0.5) d -= len;
   if (d < -len * 0.5) d += len;
   return d;
+}
+
+/**
+ * Restores a kart a short distance behind its latest safe on-track checkpoint.
+ * The low restart speed plus a temporary acceleration cap makes recovery a
+ * tactical penalty rather than a free shortcut.
+ */
+export function restoreKartAtLastSafePoint(
+  kart: KartSimState,
+  track: TrackDef,
+  safeHalfWidth = track.halfWidth - 1.15,
+  penaltySeconds = 3.2,
+): void {
+  const recoveryS =
+    ((kart.lastSafeS - 3.5) % track.totalLength + track.totalLength) % track.totalLength;
+  const recoveryLateral = Math.max(
+    -safeHalfWidth * 0.42,
+    Math.min(safeHalfWidth * 0.42, kart.lastSafeLateral),
+  );
+  const sample = sampleTrackAtS(track, recoveryS);
+
+  kart.s = recoveryS;
+  kart.lateral = recoveryLateral;
+  kart.heading = 0;
+  kart.speed = Math.min(6, Math.max(3.5, Math.abs(kart.speed) * 0.2));
+  kart.jumpY = 0;
+  kart.jumpVy = 0;
+  kart.airborne = false;
+  kart.airTrickDone = false;
+  kart.surfaceType = 'track';
+  kart.waterDepth = 0;
+  kart.surfaceGroundY = sample.y + sample.ry * recoveryLateral;
+  kart.worldX = sample.x + sample.rx * recoveryLateral;
+  kart.worldY = kart.surfaceGroundY;
+  kart.worldZ = sample.z + sample.rz * recoveryLateral;
+  kart.driftDir = 0;
+  kart.driftCharge = 0;
+  kart.boostTimer = 0;
+  kart.hitSpinTimer = 0;
+  kart.hitSlowTimer = 0;
+  kart.wallScrapeTimer = 0;
+  kart.impactStaggerTimer = 0;
+  kart.impactIntensity = 0;
+  kart.impactSide = 0;
+  kart.recoveryPenaltyTimer = Math.max(kart.recoveryPenaltyTimer, penaltySeconds);
 }
 
 function rollRandomItem(rank: number): { item: ItemType; charges: number } {
@@ -229,12 +431,40 @@ export function triggerKartItem(kart: KartSimState): { activated: ItemType | nul
   return { activated: used };
 }
 
+/**
+ * Speed-weighted chassis roll for balanced arcade handling. Steering leans the
+ * body into cornering load while drift charge adds a restrained rear-weight
+ * transfer. The body stays calm at low speed and while airborne.
+ */
+export function getKartVisualTiltTarget(
+  steerInput: number,
+  speed: number,
+  driftDir: number,
+  driftCharge: number,
+  airborne = false,
+): number {
+  if (airborne) return 0;
+  const speedBlend = Math.max(0, Math.min(1, Math.abs(speed) / 38));
+  const steer = Math.max(-1, Math.min(1, steerInput));
+  const driftBlend = Math.max(0, Math.min(1, driftCharge / 2));
+  const steeringLean = -steer * 0.13 * speedBlend;
+  const driftLean = -Math.sign(driftDir) * (0.045 + driftBlend * 0.055) * speedBlend;
+  const tilt = Math.max(-0.2, Math.min(0.2, steeringLean + driftLean));
+  // Normalize negative zero so deterministic pose tests and downstream UI
+  // receive one canonical neutral value.
+  return tilt === 0 ? 0 : tilt;
+}
+
 export interface StepEvents {
   playerBoosted: boolean;
   playerJumped: boolean;
   playerLanded: boolean;
+  playerLandingImpact: number;
   playerHitHazard: boolean;
   playerHitWall: number;
+  playerRecovered: boolean;
+  playerMissedJump: boolean;
+  playerSurfaceChanged: KartSurfaceType | null;
   playerPickedItem: ItemType | null;
   playerUsedItem: ItemType | null;
   playerLapCompleted: number | null;
@@ -261,8 +491,12 @@ export function stepRaceSimulation(
     playerBoosted: false,
     playerJumped: false,
     playerLanded: false,
+    playerLandingImpact: 0,
     playerHitHazard: false,
     playerHitWall: 0,
+    playerRecovered: false,
+    playerMissedJump: false,
+    playerSurfaceChanged: null,
     playerPickedItem: null,
     playerUsedItem: null,
     playerLapCompleted: null,
@@ -355,6 +589,8 @@ export function stepRaceSimulation(
 
   for (const kart of state.karts) {
     const sample = sampleTrackAtS(track, kart.s);
+    const surfaceResponse = getKartSurfaceResponse(kart.surfaceType, kart.waterDepth);
+    const previousSurfaceType = kart.surfaceType;
 
     let steerInput = 0;
     let throttleOn = false;
@@ -364,6 +600,18 @@ export function stepRaceSimulation(
 
     const slotEntry = kart.playerSlot !== null ? inputMap[kart.playerSlot] : undefined;
     const useAiDriver = ambientDemo || !kart.isPlayer || kart.finished || !slotEntry;
+    const recoverTrigger = !useAiDriver && Boolean(slotEntry?.input.recoverPressed);
+    if (slotEntry?.input.recoverPressed) slotEntry.input.recoverPressed = false;
+
+    const outsideTrack =
+      kart.surfaceType !== 'track' ||
+      Math.abs(kart.lateral) > safeHalfWidth + 0.35;
+    if (!ambientDemo && recoverTrigger && outsideTrack) {
+      restoreKartAtLastSafePoint(kart, track, safeHalfWidth);
+      if (kart === primaryPlayer) events.playerRecovered = true;
+      state.bannerText = '¡REUBICADO! · ACELERACIÓN REDUCIDA';
+      state.bannerTimer = 2.0;
+    }
     const kartSmartSteering = slotEntry?.smartSteering ?? settings.smartSteering;
     const kartAutoAccel = slotEntry?.autoAccelerate ?? settings.autoAccelerate;
 
@@ -410,7 +658,7 @@ export function stepRaceSimulation(
     }
 
     // Drift & Mini-Turbo mechanics (only while grounded)
-    if (!useAiDriver && !kart.airborne && driftHeld && kart.speed > speedParams.maxSpeed * 0.45 && Math.abs(steerInput) > 0.15) {
+    if (!useAiDriver && kart.surfaceType === 'track' && !kart.airborne && driftHeld && kart.speed > speedParams.maxSpeed * 0.45 && Math.abs(steerInput) > 0.15) {
       if (kart.driftDir === 0) {
         kart.driftDir = steerInput > 0 ? 1 : -1;
       }
@@ -428,6 +676,9 @@ export function stepRaceSimulation(
       kart.driftCharge = 0;
     }
 
+    if (kart.recoveryPenaltyTimer > 0) {
+      kart.recoveryPenaltyTimer = Math.max(0, kart.recoveryPenaltyTimer - dt);
+    }
     if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
     if (kart.starTimer > 0) kart.starTimer = Math.max(0, kart.starTimer - dt);
     if (kart.hitSpinTimer > 0) kart.hitSpinTimer = Math.max(0, kart.hitSpinTimer - dt);
@@ -460,6 +711,11 @@ export function stepRaceSimulation(
 
     if (ambientDemo) topSpeed = 28;
     if (kart.boostTimer > 0) topSpeed += speedParams.boostBonus;
+    const recoveryScale = kart.recoveryPenaltyTimer > 0 ? 0.42 : 1;
+    topSpeed *= surfaceResponse.topSpeedMultiplier *
+      (kart.recoveryPenaltyTimer > 0 ? 0.78 : 1);
+    const surfaceAcceleration =
+      weatherPhys.accelMult * surfaceResponse.accelerationMultiplier * recoveryScale;
 
     if (kart.hitSlowTimer > 0 && kart.starTimer <= 0) {
       // Progressive deceleration curve instead of stopping the kart cold
@@ -467,15 +723,27 @@ export function stepRaceSimulation(
       if (kart.speed > hitFloor) {
         kart.speed = Math.max(hitFloor, kart.speed * Math.exp(-1.75 * dt));
       } else if (throttleOn) {
-        kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * weatherPhys.accelMult * dt);
+        kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * surfaceAcceleration * dt);
       }
     } else if (kart.boostTimer > 0) {
-      kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 2.2 * dt);
+      if (kart.speed < topSpeed) {
+        kart.speed = Math.min(
+          topSpeed,
+          kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * recoveryScale * dt,
+        );
+      } else {
+        // Preserve momentum when a kart enters sand or water during a boost;
+        // surface drag bleeds excess speed gradually instead of hard-clamping.
+        kart.speed = Math.max(
+          topSpeed,
+          kart.speed * Math.exp(-Math.max(0.35, surfaceResponse.coastDrag * 0.38) * dt),
+        );
+      }
     } else if (throttleOn) {
       if (kart.speed < topSpeed) {
         kart.speed = Math.min(
           topSpeed,
-          kart.speed + speedParams.accel * weatherPhys.accelMult * dt,
+          kart.speed + speedParams.accel * surfaceAcceleration * dt,
         );
       } else {
         kart.speed = Math.max(topSpeed, kart.speed - speedParams.accel * 0.65 * dt);
@@ -486,7 +754,7 @@ export function stepRaceSimulation(
         kart.speed - speedParams.accel * 1.6 * weatherPhys.brakeMult * dt,
       );
     } else {
-      kart.speed *= Math.exp(-1.8 * weatherPhys.brakeMult * dt);
+      kart.speed *= Math.exp(-(1.8 * weatherPhys.brakeMult + surfaceResponse.coastDrag) * dt);
       if (Math.abs(kart.speed) < 0.05) kart.speed = 0;
     }
 
@@ -507,7 +775,11 @@ export function stepRaceSimulation(
       }
     }
 
-    const turnRate = (kart.driftDir !== 0 ? 2.45 : 1.95) * (0.82 + 0.18 * weatherPhys.gripFactor);
+    const turnRate =
+      (kart.driftDir !== 0 ? 2.45 : 1.95) *
+      (0.82 + 0.18 * weatherPhys.gripFactor) *
+      surfaceResponse.handlingMultiplier *
+      getSpeedSteeringMultiplier(kart.speed);
     const speedFactor = Math.min(1, Math.abs(kart.speed) / 10);
     const effectiveTurn =
       kart.driftDir !== 0
@@ -523,7 +795,7 @@ export function stepRaceSimulation(
     kart.heading -= trackTurnAngle * 0.92;
 
     kart.smartAssistActive = false;
-    if (!useAiDriver && kartSmartSteering) {
+    if (!useAiDriver && kartSmartSteering && kart.surfaceType === 'track' && kart.jumpY < TRACK_RAIL_CLEARANCE) {
       const edgeRatio = Math.abs(kart.lateral) / safeHalfWidth;
       const nearEdge = edgeRatio > 0.8;
       const pushingOut =
@@ -546,16 +818,33 @@ export function stepRaceSimulation(
     const cornerLoad = !kart.airborne ? steerInput + kart.driftDir * 0.65 : 0;
     const assistSlipScale = kartSmartSteering && !useAiDriver ? 0.45 : 1.0;
     const wetSlipLat =
-      -cornerLoad * weatherPhys.lateralSlip * speedFactor * assistSlipScale * 6.5 * dt;
+      -cornerLoad *
+      weatherPhys.lateralSlip *
+      surfaceResponse.slipMultiplier *
+      speedFactor *
+      assistSlipScale *
+      6.5 *
+      dt;
     const dLat = Math.sin(kart.heading) * kart.speed * dt + wetSlipLat;
 
     const prevS = kart.s;
+    const previousLateral = kart.lateral;
     kart.s = ((kart.s + ds) % track.totalLength + track.totalLength) % track.totalLength;
     kart.lateral += dLat;
 
-    // Momentum penalty wall collision: scales speed bleed & camera stagger by impact angle & speed (never a hard stop)
-    const hitRightWall = kart.lateral > safeHalfWidth;
-    const hitLeftWall = kart.lateral < -safeHalfWidth;
+    // Guardrails remain solid unless a kart clears their top during a jump.
+    // Once outside, the kart can travel over the terrain instead of snapping
+    // back to the track-relative safe width every frame.
+    const canLeaveTrack = canKartCrossTrackRail(
+      previousLateral,
+      kart.lateral,
+      safeHalfWidth,
+      kart.jumpY,
+    );
+    const attemptedRightExit = previousLateral <= safeHalfWidth && kart.lateral > safeHalfWidth;
+    const attemptedLeftExit = previousLateral >= -safeHalfWidth && kart.lateral < -safeHalfWidth;
+    const hitRightWall = attemptedRightExit && !canLeaveTrack;
+    const hitLeftWall = attemptedLeftExit && !canLeaveTrack;
     if (hitRightWall || hitLeftWall) {
       kart.lateral = hitRightWall ? safeHalfWidth : -safeHalfWidth;
       const wallSign = hitRightWall ? 1 : -1;
@@ -600,7 +889,7 @@ export function stepRaceSimulation(
     // Jump Ramps & Vertical Gravity Physics
     let rampFloorY = 0;
     let onRampSlope = false;
-    for (const ramp of track.ramps) {
+    for (const ramp of kart.surfaceType === 'track' ? track.ramps : []) {
       const prevRelS = wrapDeltaS(prevS, ramp.s, track.totalLength);
       const relS = wrapDeltaS(kart.s, ramp.s, track.totalLength);
       const halfLen = ramp.length * 0.5;
@@ -645,6 +934,7 @@ export function stepRaceSimulation(
         kart.jumpY = rampFloorY;
         if (kart.airborne && kart.jumpVy < -4.0 && kart.isPlayer && !ambientDemo) {
           events.playerLanded = true;
+          events.playerLandingImpact = Math.max(0, Math.min(1, (-kart.jumpVy - 4) / 12));
         }
         kart.jumpVy = 0;
         kart.airborne = false;
@@ -652,6 +942,31 @@ export function stepRaceSimulation(
       }
     } else {
       kart.jumpY = rampFloorY;
+    }
+
+    let missedMandatoryJump = false;
+    for (const gate of track.jumpGates ?? []) {
+      // A jump is only complete after the kart clears the far edge of the
+      // physical gap while still airborne with meaningful vertical clearance.
+      const previousExitDelta = wrapDeltaS(prevS, gate.gapEndS, track.totalLength);
+      const currentExitDelta = wrapDeltaS(kart.s, gate.gapEndS, track.totalLength);
+      const crossedGapExit = previousExitDelta < 0 && currentExitDelta >= 0;
+      const withinGapWidth = Math.abs(kart.lateral - gate.lateral) <= gate.width * 0.5;
+      const clearedGap =
+        kart.airborne && kart.jumpY >= 0.85 && kart.jumpVy > -12;
+      if (crossedGapExit && withinGapWidth && !clearedGap) {
+        restoreKartAtLastSafePoint(kart, track, safeHalfWidth, 3.8);
+        missedMandatoryJump = true;
+        if (kart === primaryPlayer) {
+          events.playerMissedJump = true;
+          events.playerRecovered = true;
+        }
+        if (kart.isPlayer && !ambientDemo) {
+          state.bannerText = '¡SALTO FALLIDO! · PENALIZACIÓN';
+          state.bannerTimer = 2.3;
+        }
+        break;
+      }
     }
 
     // Visual pitch (nose-up on ramp or upward jump, gently nose-down on fall)
@@ -669,11 +984,17 @@ export function stepRaceSimulation(
         : 0;
     const targetSteer = Math.max(-0.52, Math.min(0.52, steerInput * 0.5 + assistVisualTurn));
     kart.visualSteer += (targetSteer - kart.visualSteer) * Math.min(1, 12 * dt);
-    const targetTilt = -(steerInput * 0.16 + kart.driftDir * 0.12);
-    kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 10 * dt);
+    const targetTilt = getKartVisualTiltTarget(
+      steerInput,
+      kart.speed,
+      kart.driftDir,
+      kart.driftCharge,
+      kart.airborne,
+    );
+    kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 8 * dt);
 
     // Check boost pads (only when close to track surface)
-    if (kart.jumpY < 0.75) {
+    if (kart.surfaceType === 'track' && kart.jumpY < 0.75) {
       for (const pad of track.boostPads) {
         const distS = Math.abs(wrapDeltaS(kart.s, pad.s, track.totalLength));
         const distLat = Math.abs(kart.lateral - pad.lateral);
@@ -692,7 +1013,7 @@ export function stepRaceSimulation(
     }
 
     // Check chaos hazard bumpers (progressive spin-out + slowdown instead of instant stop)
-    if (!ambientDemo && !kart.finished && kart.jumpY < 1.35 && track.hazards.length > 0) {
+    if (!ambientDemo && !kart.finished && kart.surfaceType === 'track' && kart.jumpY < 1.35 && track.hazards.length > 0) {
       for (const hz of track.hazards) {
         const distS = Math.abs(wrapDeltaS(kart.s, hz.s, track.totalLength));
         const dLat = kart.lateral - hz.lateral;
@@ -723,7 +1044,7 @@ export function stepRaceSimulation(
     }
 
     // Check item boxes
-    if (!ambientDemo && !kart.finished && kart.jumpY < 2.2) {
+    if (!ambientDemo && !kart.finished && kart.surfaceType === 'track' && kart.jumpY < 2.2) {
       for (const box of state.itemBoxes) {
         if (box.cooldown > 0) continue;
         const distS = Math.abs(wrapDeltaS(kart.s, box.s, track.totalLength));
@@ -743,7 +1064,7 @@ export function stepRaceSimulation(
     }
 
     // Lap progression tracking
-    if (!ambientDemo && !kart.finished) {
+    if (!ambientDemo && !kart.finished && !missedMandatoryJump) {
       const progress = kart.s / track.totalLength;
       if (progress > kart.maxProgress && progress - kart.maxProgress < 0.35) {
         kart.maxProgress = progress;
@@ -784,11 +1105,43 @@ export function stepRaceSimulation(
       }
     }
 
-    // Update world coordinates including jumpY offset along track Up
+    // Re-evaluate ground contact after movement. On transition between the
+    // track and terrain, preserve the kart's world height and convert jumpY
+    // to the new local ground reference so it falls naturally onto the bank.
     const updatedSample = sampleTrackAtS(track, kart.s);
-    kart.worldX = updatedSample.x + updatedSample.rx * kart.lateral + updatedSample.ux * kart.jumpY;
-    kart.worldY = updatedSample.y + updatedSample.ry * kart.lateral + updatedSample.uy * kart.jumpY;
-    kart.worldZ = updatedSample.z + updatedSample.rz * kart.lateral + updatedSample.uz * kart.jumpY;
+    const trackGroundY = updatedSample.y + updatedSample.ry * kart.lateral;
+    const worldX = updatedSample.x + updatedSample.rx * kart.lateral;
+    const worldZ = updatedSample.z + updatedSample.rz * kart.lateral;
+    const offroadSurface = sampleKartSurface(track, worldX, worldZ, kart.lateral, safeHalfWidth);
+    const nextSurfaceType = offroadSurface.type;
+    const nextGroundY = nextSurfaceType === 'track' ? trackGroundY : offroadSurface.groundY;
+    const previousGroundY = previousSurfaceType === 'track' ? trackGroundY : kart.surfaceGroundY;
+    const currentWorldHeight = previousGroundY + kart.jumpY;
+    kart.jumpY = Math.max(0, currentWorldHeight - nextGroundY);
+    if (kart.jumpY <= 0.02 && !onRampSlope) {
+      kart.jumpY = 0;
+      if (kart.jumpVy < 0) kart.jumpVy = 0;
+      kart.airborne = false;
+    }
+    kart.surfaceType = nextSurfaceType;
+    kart.waterDepth = offroadSurface.depth;
+    kart.surfaceGroundY = nextGroundY;
+    kart.worldX = worldX + updatedSample.ux * (nextSurfaceType === 'track' ? kart.jumpY : 0);
+    kart.worldY = nextGroundY + kart.jumpY;
+    kart.worldZ = worldZ + updatedSample.uz * (nextSurfaceType === 'track' ? kart.jumpY : 0);
+
+    if (nextSurfaceType === 'track' && !kart.airborne &&
+      Math.abs(kart.lateral) < safeHalfWidth * 0.78 &&
+      kart.hitSpinTimer <= 0 && kart.wallScrapeTimer <= 0 &&
+      kart.recoveryPenaltyTimer <= 0.25 &&
+      Math.abs(wrapDeltaS(kart.s, kart.lastSafeS, track.totalLength)) >= 9) {
+      kart.lastSafeS = kart.s;
+      kart.lastSafeLateral = kart.lateral;
+    }
+
+    if (kart === primaryPlayer && !ambientDemo && nextSurfaceType !== previousSurfaceType) {
+      events.playerSurfaceChanged = nextSurfaceType;
+    }
   }
 
   // Gentle kart-to-kart separation

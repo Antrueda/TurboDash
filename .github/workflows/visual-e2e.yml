@@ -1,0 +1,62 @@
+name: Turbo Dash visual browser tests
+
+on:
+  push:
+    branches:
+      - expansion/etapa-1-controles
+  pull_request:
+    branches:
+      - main
+      - expansion/etapa-1-controles
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turbo-dash-visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-e2e:
+    name: Chromium visual and gameplay smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install game dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Install Playwright test runner
+        run: npm install --no-package-lock --no-audit --no-fund
+        working-directory: tests/e2e
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Run visual browser tests
+        run: npm test
+        working-directory: tests/e2e
+
+      - name: Upload screenshots, report and browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: turbo-dash-visual-evidence
+          path: |
+            tests/e2e/test-results/
+            tests/e2e/playwright-report/
+          if-no-files-found: warn
+          retention-days: 14

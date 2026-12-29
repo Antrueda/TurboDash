@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canKartCrossTrackRail,
   createInitialRaceState,
+  getKartSurfaceResponse,
+  getKartVisualTiltTarget,
+  getSpeedSteeringMultiplier,
+  restoreKartAtLastSafePoint,
+  sampleKartSurface,
   stepRaceSimulation,
   triggerKartItem,
 } from './physics';
@@ -23,6 +29,28 @@ const IDLE_INPUT: InputState = {
   useItemPressed: false,
   jumpPressed: false,
 };
+
+test('Chassis roll builds with speed and drift load, then settles when airborne', () => {
+  const stationary = getKartVisualTiltTarget(1, 0, 0, 0);
+  const fastTurn = getKartVisualTiltTarget(1, 38, 0, 0);
+  const fastDrift = getKartVisualTiltTarget(1, 38, 1, 2);
+  const counterSteer = getKartVisualTiltTarget(-0.5, 38, 1, 2);
+
+  assert.equal(stationary, 0);
+  assert.ok(fastTurn < -0.1, 'High-speed cornering should create visible body roll');
+  assert.ok(fastDrift < fastTurn, 'Drift load should add a controlled chassis lean');
+  assert.ok(counterSteer > fastDrift, 'Counter-steering should reduce drift-side lean');
+  assert.equal(getKartVisualTiltTarget(1, 38, 1, 2, true), 0);
+  assert.ok(Math.abs(fastDrift) <= 0.2, 'Body roll should remain within a comfortable limit');
+});
+
+test('Steering remains agile at low speed and settles progressively at high speed', () => {
+  assert.equal(getSpeedSteeringMultiplier(0), 1);
+  assert.ok(getSpeedSteeringMultiplier(12) > getSpeedSteeringMultiplier(28));
+  assert.ok(getSpeedSteeringMultiplier(28) > getSpeedSteeringMultiplier(44));
+  assert.equal(getSpeedSteeringMultiplier(60), 0.8);
+  assert.equal(getSpeedSteeringMultiplier(-60), 0.8);
+});
 
 test('Auto-Accelerate + Smart Steering drives safely without user input', () => {
   const track = TRACKS[0];
@@ -110,6 +138,29 @@ test('Boost pad increases player speed and increments boost count', () => {
   assert.equal(events.playerBoosted, true);
   assert.ok(player.boostTimer > 0.9);
   assert.equal(player.boostCount, 1);
+});
+
+test('Landing events expose normalized impact strength for visual feedback', () => {
+  const track = TRACKS[0];
+  const ramp = track.ramps[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((k) => k.isPlayer)!;
+  player.s = ramp.s + ramp.length * 0.35;
+  player.lateral = ramp.lateral;
+  player.speed = 32;
+
+  stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 0.04);
+  let landed = false;
+  let landingImpact = 0;
+  for (let i = 0; i < 60 && !landed; i++) {
+    const events = stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 1 / 30);
+    landed = events.playerLanded;
+    landingImpact = events.playerLandingImpact;
+  }
+
+  assert.equal(landed, true);
+  assert.ok(landingImpact > 0 && landingImpact <= 1);
 });
 
 test('Jump ramp launches kart airborne and gravity lands it back on track', () => {
@@ -620,5 +671,246 @@ test('Upshifting gears and boost pads trigger driver gearShiftTimer animation', 
   assert.ok(player.gearShiftTimer > 0.1, 'Expected upshift to trigger gearShiftTimer');
 });
 
+test('Drift release awards a mini-turbo only after the charge threshold', () => {
+  const track = {
+    ...TRACKS[0],
+    halfWidth: 100,
+    ramps: [],
+    hazards: [],
+    boostPads: [],
+    itemBoxes: [],
+  };
+  const settings = {
+    ...DEFAULT_ACCESSIBILITY,
+    smartSteering: false,
+    autoAccelerate: false,
+  };
+
+  const chargedState = createInitialRaceState(track, 0);
+  chargedState.countdown = 0;
+  const chargedPlayer = chargedState.karts.find((kart) => kart.isPlayer)!;
+  chargedPlayer.speed = 30;
+
+  for (let i = 0; i < 20; i++) {
+    stepRaceSimulation(
+      chargedState,
+      { ...IDLE_INPUT, throttle: true, steer: 1, drift: true },
+      settings,
+      0.05,
+    );
+  }
+
+  assert.ok(chargedPlayer.driftCharge >= 0.75);
+  const releaseEvents = stepRaceSimulation(chargedState, IDLE_INPUT, settings, 0.05);
+  assert.equal(releaseEvents.playerBoosted, true);
+  assert.ok(chargedPlayer.boostTimer > 0.7);
+
+  const shortState = createInitialRaceState(track, 0);
+  shortState.countdown = 0;
+  const shortPlayer = shortState.karts.find((kart) => kart.isPlayer)!;
+  shortPlayer.speed = 30;
+
+  for (let i = 0; i < 5; i++) {
+    stepRaceSimulation(
+      shortState,
+      { ...IDLE_INPUT, throttle: true, steer: 1, drift: true },
+      settings,
+      0.05,
+    );
+  }
+
+  const shortRelease = stepRaceSimulation(shortState, IDLE_INPUT, settings, 0.05);
+  assert.equal(shortRelease.playerBoosted, false);
+  assert.equal(shortPlayer.boostTimer, 0);
+});
 
 
+test('guardrails only allow an exit when the kart clears the rail during a jump', () => {
+  assert.equal(canKartCrossTrackRail(7.1, 7.6, 7.25, 0.97), false);
+  assert.equal(canKartCrossTrackRail(7.1, 7.6, 7.25, 0.98), true);
+  assert.equal(canKartCrossTrackRail(7.6, 8.0, 7.25, 1.4), false);
+});
+
+test('grass, sand and water apply progressively stronger driving penalties', () => {
+  const trackSurface = getKartSurfaceResponse('track');
+  const grass = getKartSurfaceResponse('grass');
+  const sand = getKartSurfaceResponse('sand');
+  const shallowWater = getKartSurfaceResponse('water', 0.4);
+  const deepWater = getKartSurfaceResponse('water', 2.3);
+
+  assert.equal(trackSurface.topSpeedMultiplier, 1);
+  assert.ok(grass.topSpeedMultiplier < trackSurface.topSpeedMultiplier);
+  assert.ok(sand.topSpeedMultiplier < grass.topSpeedMultiplier);
+  assert.ok(deepWater.topSpeedMultiplier < shallowWater.topSpeedMultiplier);
+  assert.ok(deepWater.coastDrag > shallowWater.coastDrag);
+});
+
+test('Pista Naranja off-road sampling distinguishes river water, sandy banks and grass', () => {
+  const track = TRACKS[0];
+  const water = sampleKartSurface(track, -90, -45, track.halfWidth + 2);
+  const sand = sampleKartSurface(track, -90, -14, track.halfWidth + 2);
+  const grass = sampleKartSurface(track, -230, 210, track.halfWidth + 2);
+
+  assert.equal(water.type, 'water');
+  assert.ok(water.depth > 2.0);
+  assert.equal(sand.type, 'sand');
+  assert.equal(grass.type, 'grass');
+});
+
+test('a kart outside the guardrail adopts terrain height and surface state', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.isPlayer)!;
+  player.lateral = track.halfWidth + 1.4;
+  player.speed = 20;
+
+  stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 1 / 60);
+
+  assert.ok(
+    player.surfaceType === 'grass' ||
+      player.surfaceType === 'sand' ||
+      player.surfaceType === 'water',
+    'An off-track kart should adopt one of the sampled terrain surfaces',
+  );
+  assert.notEqual(player.surfaceType, 'track');
+  assert.ok(Number.isFinite(player.surfaceGroundY));
+  assert.ok(Math.abs(player.worldY - (player.surfaceGroundY + player.jumpY)) < 0.001);
+});
+
+test('boost momentum is reduced gradually when the kart enters deep water', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.isPlayer)!;
+  player.lateral = track.halfWidth + 1.4;
+  player.surfaceType = 'water';
+  player.waterDepth = 2.3;
+  player.surfaceGroundY = -0.5;
+  player.speed = 34;
+  player.boostTimer = 1.2;
+
+  stepRaceSimulation(
+    state,
+    { ...IDLE_INPUT, throttle: true },
+    { ...DEFAULT_ACCESSIBILITY, autoAccelerate: false },
+    0.05,
+  );
+
+  assert.ok(player.speed > 26, `Expected off-road boost momentum to bleed gradually, got ${player.speed}`);
+});
+
+
+test('Recovery returns an off-track kart to its safe checkpoint with a temporary acceleration penalty', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.lastSafeS = 74;
+  player.lastSafeLateral = 1.2;
+  player.s = 118;
+  player.lateral = track.halfWidth + 4;
+  player.surfaceType = 'grass';
+  player.speed = 28;
+
+  const events = stepRaceSimulation(
+    state,
+    { ...IDLE_INPUT, recoverPressed: true },
+    DEFAULT_ACCESSIBILITY,
+    0.04,
+  );
+
+  assert.equal(events.playerRecovered, true);
+  assert.ok(Math.abs(player.s - 70.5) < 3, 'Kart should return just behind the safe checkpoint');
+  assert.ok(Math.abs(player.lateral) < track.halfWidth - 1.15);
+  assert.ok(player.recoveryPenaltyTimer > 3);
+  assert.ok(player.speed < 10, 'Recovery should impose a clear restart speed loss');
+  assert.equal(player.surfaceType, 'track');
+});
+
+test('Recovery helper clears airborne and drift states without granting a turbo shortcut', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.lastSafeS = 95;
+  player.lastSafeLateral = -2;
+  player.speed = 42;
+  player.airborne = true;
+  player.jumpY = 4;
+  player.jumpVy = 8;
+  player.driftDir = 1;
+  player.driftCharge = 1.8;
+  player.boostTimer = 0.7;
+
+  restoreKartAtLastSafePoint(player, track);
+
+  assert.equal(player.airborne, false);
+  assert.equal(player.jumpY, 0);
+  assert.equal(player.jumpVy, 0);
+  assert.equal(player.driftDir, 0);
+  assert.equal(player.driftCharge, 0);
+  assert.equal(player.boostTimer, 0);
+  assert.ok(player.speed <= 6);
+  assert.ok(player.recoveryPenaltyTimer >= 3.2);
+});
+
+test('Missing a mandatory jump gap triggers automatic recovery with a stronger penalty', () => {
+  const blueprint = generateRandomTrackBlueprint({
+    seed: 9182,
+    lengthPreset: 'long',
+    biome: 'alpine_snow',
+    routeStyle: 'underground',
+    chaosLevel: 'calm',
+  });
+  const track = buildCustomTrack({ ...blueprint, jumpFractions: [0.42] });
+  const gate = track.jumpGates![0];
+  assert.ok(track.ramps.some((ramp) => ramp.id === `${gate.id}-takeoff`));
+  assert.equal(
+    track.ramps.some((ramp) => ramp.id !== `${gate.id}-takeoff` &&
+      Math.abs(ramp.s - gate.s) < 18),
+    false,
+    'Ordinary ramps must not overlap the mandatory jump approach',
+  );
+
+  // Deliberately remove the launch ramp to simulate a missed compulsory jump.
+  track.ramps = [];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.s = gate.gapEndS - 0.7;
+  player.lastSafeS = gate.s - 28;
+  player.lastSafeLateral = 0;
+  player.speed = 32;
+  player.airborne = false;
+  player.jumpY = 0;
+  player.jumpVy = 0;
+
+  const events = stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 0.05);
+
+  assert.equal(events.playerMissedJump, true);
+  assert.equal(events.playerRecovered, true);
+  assert.ok(player.recoveryPenaltyTimer > 3.5);
+  assert.ok(Math.abs(player.s - (gate.s - 31.5)) < 4);
+});
+
+
+test('built-in route variety includes volcanic tunnels, alpine jumps and a tropical spiral landmark', () => {
+  const caldera = TRACKS.find((track) => track.id === 'caldera-roja');
+  const alpine = TRACKS.find((track) => track.id === 'cumbre-boreal');
+  const spiral = TRACKS.find((track) => track.id === 'espiral-esmeralda');
+
+  assert.ok(caldera);
+  assert.equal(caldera.biome, 'volcanic_dusk');
+  assert.equal(caldera.routeStyle, 'hybrid');
+  assert.ok((caldera.tunnels?.length ?? 0) > 0);
+  assert.ok((caldera.jumpGates?.length ?? 0) > 0);
+
+  assert.ok(alpine);
+  assert.equal(alpine.biome, 'alpine_snow');
+  assert.equal(alpine.routeStyle, 'mountain');
+  assert.ok((alpine.jumpGates?.length ?? 0) >= 2);
+
+  assert.ok(spiral);
+  assert.equal(spiral.biome, 'tropical_dawn');
+  assert.equal(spiral.routeStyle, 'spiral');
+});

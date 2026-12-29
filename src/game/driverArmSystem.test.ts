@@ -76,6 +76,43 @@ test('Steering left/right shifts opposite shoulders forward and rolls arms asymm
   assert.ok(turnLeft.rightShoulderRoll < -0.1);
 });
 
+test('Driver braces forward under braking and settles backward under acceleration', () => {
+  const neutral = computeDriverArmPose(BASE_INPUT);
+  const braking = computeDriverArmPose({
+    ...BASE_INPUT,
+    speed: 36,
+    braking: true,
+  });
+  const accelerating = computeDriverArmPose({
+    ...BASE_INPUT,
+    speed: 36,
+    accelerating: true,
+  });
+
+  assert.ok(braking.leftShoulder.z > neutral.leftShoulder.z);
+  assert.ok(braking.leftShoulder.y < neutral.leftShoulder.y);
+  assert.ok(accelerating.leftShoulder.z < neutral.leftShoulder.z);
+});
+
+test('Drift charge adds a speed-weighted brace to the driver pose', () => {
+  const steeringOnly = computeDriverArmPose({
+    ...BASE_INPUT,
+    speed: 36,
+    visualSteer: 0.4,
+  });
+  const drifting = computeDriverArmPose({
+    ...BASE_INPUT,
+    speed: 36,
+    visualSteer: 0.4,
+    driftDir: 1,
+    driftCharge: 1.8,
+  });
+
+  assert.ok(drifting.leftShoulderRoll > steeringOnly.leftShoulderRoll);
+  assert.ok(drifting.rightShoulderRoll > steeringOnly.rightShoulderRoll);
+  assert.ok(drifting.leftShoulder.z < steeringOnly.leftShoulder.z);
+});
+
 test('Gear shifting moves right hand onto shifter lever while left hand stays on steering wheel', () => {
   const neutral = computeDriverArmPose(BASE_INPUT);
   const midShift = computeDriverArmPose({

@@ -30,12 +30,14 @@ interface RaceHudProps {
   track: TrackDef;
   accessibility: AccessibilitySettings;
   muted: boolean;
+  freeCameraMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
   input2Ref?: React.MutableRefObject<InputState>;
   onlineRoomCode?: string | null;
   canRestart?: boolean;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onToggleFreeCamera: () => void;
   onPause: () => void;
   onRestart: () => void;
 }
@@ -58,12 +60,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   track,
   accessibility,
   muted,
+  freeCameraMode,
   inputRef,
   input2Ref,
   onlineRoomCode,
   canRestart = true,
   onToggleMute,
   onToggleCamera,
+  onToggleFreeCamera,
   onPause,
   onRestart,
 }) => {
@@ -119,6 +123,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     inputRef.current.jumpPressed = true;
   };
 
+  const triggerRecovery = () => {
+    inputRef.current.recoverPressed = true;
+  };
+
+  const triggerP2Recovery = () => {
+    if (input2Ref) input2Ref.current.recoverPressed = true;
+  };
+
   const handleSwipeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     swipeOriginX.current = e.clientX;
@@ -146,6 +158,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     hud.weather === 'rain' ? CloudRain : hud.weather === 'fog' ? CloudFog : Sun;
   const weatherLabel = getWeatherLabel(hud.weather);
   const gripPct = Math.round(hud.gripFactor * 100);
+  const surfaceLabel =
+    hud.surfaceType === 'water' ? 'AGUA' :
+    hud.surfaceType === 'sand' ? 'ARENA' :
+    hud.surfaceType === 'grass' ? 'HIERBA' : 'PISTA';
+  const surfaceTextClass =
+    hud.surfaceType === 'water' ? 'text-sky-300' :
+    hud.surfaceType === 'sand' ? 'text-amber-200' :
+    hud.surfaceType === 'grass' ? 'text-lime-300' : 'text-emerald-300';
   const weatherTextClass =
     hud.weather === 'rain'
       ? 'text-sky-300'
@@ -168,6 +188,37 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
     return (
       <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+        {(hud.canRecover || p2.canRecover) && (
+          <div className="fixed bottom-28 inset-x-0 flex items-center justify-between px-3 sm:px-6 pointer-events-none">
+            {hud.canRecover ? (
+              <button
+                type="button"
+                aria-label="Jugador 1 reubicar en la pista"
+                onClick={triggerRecovery}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-500 px-3 py-2 text-[10px] sm:text-xs font-black text-slate-950 shadow-xl"
+              >
+                <RotateCcw className="w-4 h-4" />
+                J1 REUBICAR
+              </button>
+            ) : <span />}
+            {p2.canRecover && input2Ref && (
+              <button
+                type="button"
+                aria-label="Jugador 2 reubicar en la pista"
+                onClick={triggerP2Recovery}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-500 px-3 py-2 text-[10px] sm:text-xs font-black text-slate-950 shadow-xl"
+              >
+                <RotateCcw className="w-4 h-4" />
+                J2 REUBICAR
+              </button>
+            )}
+          </div>
+        )}
+        {freeCameraMode && (
+          <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
+            CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
+          </div>
+        )}
         {/* Crisp Vertical Split-Screen Divider */}
         <div
           aria-hidden="true"
@@ -194,12 +245,41 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <div data-testid="hud-speed" className="font-mono-num text-xs sm:text-sm font-bold text-amber-300">
                 {hud.speedKmh} km/h
               </div>
+              <span data-testid="hud-surface" className={`text-[9px] sm:text-[10px] font-black ${surfaceTextClass}`}>{surfaceLabel}</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Carga de derrape del jugador 1"
+              aria-valuemin={0}
+              aria-valuemax={2}
+              aria-valuenow={Number(hud.driftCharge.toFixed(2))}
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-700"
+            >
+              <div
+                className="h-full rounded-full bg-sky-400 transition-[width] duration-100"
+                style={{ width: `${Math.min(100, Math.max(0, (hud.driftCharge / 2) * 100))}%` }}
+              />
             </div>
           </div>
 
           {/* Center Controls + Live Weather Pill */}
           <div className="flex flex-col items-center gap-1 pointer-events-auto">
             <div className="flex items-center gap-1.5 bg-slate-950/85 border border-slate-700 rounded-xl p-1 shadow-lg">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="toggle-free-camera-btn"
+                title="Activar cámara libre (F)"
+                aria-pressed={freeCameraMode}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleFreeCamera();
+                }}
+                className={`h-9 px-2 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors ${freeCameraMode ? 'bg-amber-400 text-slate-950' : 'hover:bg-slate-800 text-white'}`}
+              >
+                <Camera className="w-4 h-4" />
+                <span>{freeCameraMode ? 'Salir' : 'Libre'}</span>
+              </button>
               <button
                 type="button"
                 tabIndex={-1}
@@ -284,12 +364,28 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <div className="font-mono-num text-xs sm:text-sm font-bold text-amber-300">
                 {p2.speedKmh} km/h
               </div>
+              <span data-testid="hud-surface-p2" className={`text-[9px] sm:text-[10px] font-black ${p2.surfaceType === 'water' ? 'text-sky-300' : p2.surfaceType === 'sand' ? 'text-amber-200' : p2.surfaceType === 'grass' ? 'text-lime-300' : 'text-emerald-300'}`}>
+                {p2.surfaceType === 'water' ? 'AGUA' : p2.surfaceType === 'sand' ? 'ARENA' : p2.surfaceType === 'grass' ? 'HIERBA' : 'PISTA'}
+              </span>
               <div className="font-display font-black text-lg sm:text-2xl leading-none text-amber-300 tabular-nums">
                 V{p2.lap}<span className="text-xs text-slate-300 font-bold">/{hud.totalLaps}</span>
               </div>
               <div data-testid="hud-rank-p2" className="font-display font-black text-2xl sm:text-3xl leading-none text-white tabular-nums">
                 {p2.rank}º<span className="text-sm text-slate-300 font-bold">/{hud.totalKarts}</span>
               </div>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Carga de derrape del jugador 2"
+              aria-valuemin={0}
+              aria-valuemax={2}
+              aria-valuenow={Number(p2.driftCharge.toFixed(2))}
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-700"
+            >
+              <div
+                className="h-full rounded-full bg-amber-400 transition-[width] duration-100"
+                style={{ width: `${Math.min(100, Math.max(0, (p2.driftCharge / 2) * 100))}%` }}
+              />
             </div>
           </div>
         </div>
@@ -324,6 +420,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setSteerLeft(false)}
               onPointerCancel={() => setSteerLeft(false)}
+                onLostPointerCapture={() => setSteerLeft(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-sky-600 border-2 border-sky-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -338,10 +435,41 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setSteerRight(false)}
               onPointerCancel={() => setSteerRight(false)}
+                onLostPointerCapture={() => setSteerRight(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-sky-600 border-2 border-sky-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowRight className="w-5 h-5" />
               <span className="text-[10px] font-bold">D</span>
+            </button>
+            {!accessibility.autoAccelerate && (
+              <button
+                type="button"
+                aria-label="J1 Acelerar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.throttle = true;
+                }}
+                onPointerUp={() => { inputRef.current.throttle = false; }}
+                onPointerCancel={() => { inputRef.current.throttle = false; }}
+                onLostPointerCapture={() => { inputRef.current.throttle = false; }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white text-[10px] font-black shadow-lg touch-none"
+              >
+                GAS
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="J1 Frenar"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                inputRef.current.brake = true;
+              }}
+              onPointerUp={() => { inputRef.current.brake = false; }}
+              onPointerCancel={() => { inputRef.current.brake = false; }}
+              onLostPointerCapture={() => { inputRef.current.brake = false; }}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-900 active:bg-rose-600 border-2 border-slate-500 text-white text-[10px] font-bold shadow-lg touch-none"
+            >
+              Freno
             </button>
             <button
               type="button"
@@ -373,6 +501,36 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
           {/* P2 Controls (Right half) */}
           <div className="flex items-center gap-1.5 pointer-events-auto">
+            {!accessibility.autoAccelerate && (
+              <button
+                type="button"
+                aria-label="J2 Acelerar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  if (input2Ref) input2Ref.current.throttle = true;
+                }}
+                onPointerUp={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                onPointerCancel={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                onLostPointerCapture={() => { if (input2Ref) input2Ref.current.throttle = false; }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white text-[10px] font-black shadow-lg touch-none"
+              >
+                GAS
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="J2 Frenar"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                if (input2Ref) input2Ref.current.brake = true;
+              }}
+              onPointerUp={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              onPointerCancel={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              onLostPointerCapture={() => { if (input2Ref) input2Ref.current.brake = false; }}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-900 active:bg-rose-600 border-2 border-slate-500 text-white text-[10px] font-bold shadow-lg touch-none"
+            >
+              Freno
+            </button>
             <button
               type="button"
               aria-label="J2 Usar objeto"
@@ -410,6 +568,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setP2SteerLeft(false)}
               onPointerCancel={() => setP2SteerLeft(false)}
+                onLostPointerCapture={() => setP2SteerLeft(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-amber-600 border-2 border-amber-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -424,6 +583,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setP2SteerRight(false)}
               onPointerCancel={() => setP2SteerRight(false)}
+                onLostPointerCapture={() => setP2SteerRight(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-amber-600 border-2 border-amber-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowRight className="w-5 h-5" />
@@ -437,6 +597,22 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+      {hud.canRecover && (
+        <button
+          type="button"
+          aria-label="Reubicar kart en la pista con penalización de aceleración"
+          onClick={triggerRecovery}
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 pointer-events-auto inline-flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500/95 px-4 py-2.5 text-xs sm:text-sm font-black text-slate-950 shadow-xl"
+        >
+          <RotateCcw className="w-4 h-4" />
+          REUBICAR · - ACELERACIÓN
+        </button>
+      )}
+      {freeCameraMode && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
+          CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
+        </div>
+      )}
       {/* Top Perimeter Row */}
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         {/* Top-Left: Position, Lap, Time & Speed */}
@@ -486,6 +662,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <span data-testid="hud-speed" className="font-mono-num text-amber-300 font-bold">
               {hud.speedKmh} km/h
             </span>
+            <span data-testid="hud-surface" className={`font-black ${surfaceTextClass}`}>{surfaceLabel}</span>
             {accessibility.smartSteering && (
               <>
                 <span aria-hidden="true" className="text-slate-600">·</span>
@@ -526,11 +703,39 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               </>
             )}
           </div>
+          <div
+            role="progressbar"
+            aria-label="Carga de derrape"
+            aria-valuemin={0}
+            aria-valuemax={2}
+            aria-valuenow={Number(hud.driftCharge.toFixed(2))}
+            className="mt-1.5 h-1.5 w-40 max-w-full overflow-hidden rounded-full bg-slate-700"
+          >
+            <div
+              className="h-full rounded-full bg-sky-400 transition-[width] duration-100"
+              style={{ width: `${Math.min(100, Math.max(0, (hud.driftCharge / 2) * 100))}%` }}
+            />
+          </div>
         </div>
 
         {/* Top-Right: Utility Controls + Minimap */}
         <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="toggle-free-camera-btn"
+              title="Activar cámara libre (F)"
+              aria-pressed={freeCameraMode}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFreeCamera();
+              }}
+              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-xl border font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors ${freeCameraMode ? 'bg-amber-400 border-amber-300 text-slate-950' : 'bg-slate-950/85 hover:bg-slate-800 border-slate-700 text-white'}`}
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>{freeCameraMode ? 'Salir' : 'Cámara libre'}</span>
+            </button>
             <button
               type="button"
               tabIndex={-1}
@@ -665,6 +870,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 }}
                 onPointerUp={() => setSteerLeft(false)}
                 onPointerCancel={() => setSteerLeft(false)}
+                onLostPointerCapture={() => setSteerLeft(false)}
                 className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl bg-slate-950/80 active:bg-sky-600 border-2 border-slate-500/80 text-white flex flex-col items-center justify-center shadow-xl touch-none"
               >
                 <ArrowLeft className="w-7 h-7 sm:w-9 sm:h-9" />
@@ -680,6 +886,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 }}
                 onPointerUp={() => setSteerRight(false)}
                 onPointerCancel={() => setSteerRight(false)}
+                onLostPointerCapture={() => setSteerRight(false)}
                 className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl bg-slate-950/80 active:bg-sky-600 border-2 border-slate-500/80 text-white flex flex-col items-center justify-center shadow-xl touch-none"
               >
                 <ArrowRight className="w-7 h-7 sm:w-9 sm:h-9" />
@@ -752,7 +959,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                   </span>
                 </button>
 
-                {!accessibility.autoAccelerate ? (
+                {!accessibility.autoAccelerate && (
                   <button
                     type="button"
                     aria-label="Acelerar"
@@ -766,29 +973,34 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                     onPointerCancel={() => {
                       inputRef.current.throttle = false;
                     }}
+                    onLostPointerCapture={() => {
+                      inputRef.current.throttle = false;
+                    }}
                     className="w-15 h-16 sm:w-20 sm:h-24 rounded-2xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white font-display font-black text-xs sm:text-sm flex items-center justify-center shadow-xl touch-none"
                   >
                     GAS
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label="Frenar"
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      inputRef.current.brake = true;
-                    }}
-                    onPointerUp={() => {
-                      inputRef.current.brake = false;
-                    }}
-                    onPointerCancel={() => {
-                      inputRef.current.brake = false;
-                    }}
-                    className="w-15 h-14 sm:w-18 sm:h-18 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-[11px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
-                  >
-                    Freno
-                  </button>
                 )}
+                <button
+                  type="button"
+                  aria-label="Frenar"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    inputRef.current.brake = true;
+                  }}
+                  onPointerUp={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  onPointerCancel={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  onLostPointerCapture={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  className="w-15 h-14 sm:w-18 sm:h-18 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-[11px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
+                >
+                  Freno
+                </button>
               </div>
             </div>
           </>
@@ -800,6 +1012,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               onPointerMove={handleSwipeMove}
               onPointerUp={handleSwipeUp}
               onPointerCancel={handleSwipeUp}
+              onLostPointerCapture={handleSwipeUp}
               role="slider"
               aria-label="Desliza izquierda o derecha para conducir"
               aria-valuemin={-100}
@@ -820,6 +1033,36 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </div>
 
             <div className="flex items-end gap-1.5 sm:gap-2 shrink-0">
+              {!accessibility.autoAccelerate && (
+                <button
+                  type="button"
+                  aria-label="Acelerar"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    inputRef.current.throttle = true;
+                  }}
+                  onPointerUp={() => { inputRef.current.throttle = false; }}
+                  onPointerCancel={() => { inputRef.current.throttle = false; }}
+                  onLostPointerCapture={() => { inputRef.current.throttle = false; }}
+                  className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white font-display font-black text-xs flex items-center justify-center shadow-xl touch-none"
+                >
+                  GAS
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Frenar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.brake = true;
+                }}
+                onPointerUp={() => { inputRef.current.brake = false; }}
+                onPointerCancel={() => { inputRef.current.brake = false; }}
+                onLostPointerCapture={() => { inputRef.current.brake = false; }}
+                className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-xs flex items-center justify-center shadow-xl touch-none"
+              >
+                Freno
+              </button>
               <button
                 type="button"
                 aria-label="Saltar"
@@ -831,6 +1074,21 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               >
                 <ArrowUp className="w-6 h-6 sm:w-7 sm:h-7" />
                 <span className="mt-0.5">Saltar</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Derrapar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.drift = true;
+                }}
+                onPointerUp={() => { inputRef.current.drift = false; }}
+                onPointerCancel={() => { inputRef.current.drift = false; }}
+                onLostPointerCapture={() => { inputRef.current.drift = false; }}
+                className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-slate-950/80 active:bg-purple-600 border-2 border-purple-400 text-white font-bold text-[10px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
+              >
+                Drift
               </button>
 
               <button

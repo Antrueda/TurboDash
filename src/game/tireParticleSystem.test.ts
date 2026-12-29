@@ -17,6 +17,7 @@ const BASE_TIRE_INPUT: TireParticleInput = {
   boostTimer: 0,
   wallScrapeTimer: 0,
   impactIntensity: 0,
+  surfaceType: 'track',
 };
 
 test('Straight low-slip or stationary driving emits zero tire smoke and zero sparks', () => {
@@ -121,6 +122,30 @@ test('Track surface friction scales slip breakaway, wet spray mode, and high-fri
     rainIntensity: 0,
   });
   assert.ok(dryHardTurn.sparkIntensity > 0.15, 'High-speed dry hard turn should throw sparks');
+});
+
+test('Off-road tire trails use surface colors and suppress most asphalt sparks', () => {
+  const drift = {
+    ...BASE_TIRE_INPUT,
+    visualSteer: 0.48,
+    heading: 0.34,
+    driftDir: 1,
+    driftCharge: 1.2,
+  };
+  const asphalt = computeTireEmissionProfile(drift);
+  const sand = computeTireEmissionProfile({ ...drift, surfaceType: 'sand' });
+  const grass = computeTireEmissionProfile({ ...drift, surfaceType: 'grass' });
+  const water = computeTireEmissionProfile({ ...drift, surfaceType: 'water' });
+
+  assert.equal(sand.smokeColor, '#d6b47c');
+  assert.equal(grass.smokeColor, '#86efac');
+  assert.equal(water.smokeColor, '#7dd3fc');
+  assert.equal(water.isWetSpray, true);
+  assert.ok(sand.sparkIntensity < asphalt.sparkIntensity);
+  assert.ok(grass.sparkIntensity < asphalt.sparkIntensity);
+  assert.equal(sand.sparkIntensity, 0, 'Loose sand should suppress road sparks');
+  assert.equal(grass.sparkIntensity, 0, 'Grass should suppress road sparks');
+  assert.equal(water.sparkIntensity, 0);
 });
 
 test('Wall scrape produces strong sparks even without active drift input', () => {

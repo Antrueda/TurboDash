@@ -20,7 +20,7 @@ import {
   worley,
 } from './textureNoise';
 
-export type SurfaceKind = 'track' | 'terrain' | 'water' | 'sand' | 'island';
+export type SurfaceKind = 'track' | 'terrain' | 'water' | 'sand' | 'island' | 'rock';
 
 export interface PbrTextureOptions {
   anisotropy?: number;
@@ -32,6 +32,8 @@ export interface PbrTextureSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
+  /** Optional ambient-occlusion texture; requires a matching uv2 attribute. */
+  aoMap?: THREE.Texture;
   normalScale: number;
   repeat: [number, number];
 }
@@ -39,11 +41,14 @@ export interface PbrTextureSet {
 export interface KartMaps {
   carbon: PbrTextureSet;
   tireTread: {
+    map: THREE.Texture;
     normalMap: THREE.Texture;
     roughnessMap: THREE.Texture;
     normalScale: number;
   };
+  paintFlakeMap: THREE.Texture;
   paintFlakeNormal: THREE.Texture;
+  paintRoughnessMap: THREE.Texture;
   suitFabric: {
     normalMap: THREE.Texture;
     roughnessMap: THREE.Texture;
@@ -61,7 +66,7 @@ const assetUrls = import.meta.glob('../assets/textures/**/*.{webp,png,jpg,jpeg}'
   import: 'default',
 }) as Record<string, string>;
 
-type TextureChannel = 'albedo' | 'normal' | 'roughness';
+type TextureChannel = 'albedo' | 'normal' | 'roughness' | 'ao';
 
 function findOverrideUrl(
   biome: TrackBiome,
@@ -135,6 +140,54 @@ function applyRepeat(tex: THREE.Texture, repeat: [number, number]): void {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
 }
+  
+function makePixelCanvasTexture(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  isColor: boolean,
+  anisotropy: number,
+  repeat: [number, number],
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not create kart texture canvas');
+  const image = ctx.createImageData(width, height);
+  image.data.set(pixels);
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeat[0], repeat[1]);
+  texture.anisotropy = anisotropy;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+// Poly Haven CC0 tire compound detail is an optional enhancement. The generated
+// CanvasTextures above are immediately usable; successful downloads replace
+// only their image, while a failed request leaves the local PBR fallback intact.
+function loadOptionalPolyHavenMap(target: THREE.Texture, url: string): void {
+  const loader = new THREE.TextureLoader();
+  loader.load(
+    url,
+    (loaded) => {
+      target.image = loaded.image;
+      target.needsUpdate = true;
+      loaded.dispose();
+    },
+    undefined,
+    (error: unknown) => {
+      console.warn('[TurboDash] Poly Haven texture unavailable; using procedural fallback.', error);
+    },
+  );
+}
+
 
 type RGB = [number, number, number];
 
@@ -177,6 +230,7 @@ export function disposeTextureCache(): void {
     set.map.dispose();
     set.normalMap.dispose();
     set.roughnessMap.dispose();
+    set.aoMap?.dispose();
   });
   surfaceCache.clear();
   environmentCache.forEach((tex) => tex.dispose());
@@ -188,6 +242,7 @@ export function disposeTextureCache(): void {
     maps.tireTread.normalMap.dispose();
     maps.tireTread.roughnessMap.dispose();
     maps.paintFlakeNormal.dispose();
+    maps.paintRoughnessMap.dispose();
     maps.suitFabric.normalMap.dispose();
     maps.suitFabric.roughnessMap.dispose();
   });
@@ -219,99 +274,135 @@ interface SurfaceSpec {
 
 function getSurfaceSpec(kind: SurfaceKind, biome: TrackBiome): SurfaceSpec {
   const night = biome === 'starry_night';
+  const volcanic = biome === 'volcanic_dusk';
+  const snow = biome === 'alpine_snow';
+  const tropical = biome === 'tropical_dawn';
+
   switch (kind) {
     case 'terrain':
+      if (snow) return {
+        base: '#b8cbd8', light: '#edf6fc', dark: '#647f91', accent: '#ffffff',
+        speckle: 0.986, seed: 121, normalStrength: 8, normalScale: 1,
+        roughness: [0.78, 0.98], repeat: [22, 22],
+      };
+      if (volcanic) return {
+        base: '#493b3d', light: '#8a5145', dark: '#241f28', accent: '#fb923c',
+        speckle: 0.986, seed: 131, normalStrength: 13, normalScale: 1,
+        roughness: [0.88, 1.0], repeat: [22, 22],
+      };
+      if (tropical) return {
+        base: '#236c43', light: '#65a34a', dark: '#12462f', accent: '#fbbf24',
+        speckle: 0.982, seed: 137, normalStrength: 9, normalScale: 1,
+        roughness: [0.84, 1.0], repeat: [22, 22],
+      };
       return night
         ? {
-            base: '#0f1b38',
-            light: '#1e3a6e',
-            dark: '#0a1226',
-            accent: '#38bdf8',
-            speckle: 0.972,
-            seed: 41,
-            normalStrength: 11,
-            normalScale: 1,
-            roughness: [0.86, 1.0],
-            repeat: [22, 22],
+            base: '#0f1b38', light: '#1e3a6e', dark: '#0a1226', accent: '#38bdf8',
+            speckle: 0.972, seed: 41, normalStrength: 11, normalScale: 1,
+            roughness: [0.86, 1.0], repeat: [22, 22],
           }
         : {
-            base: '#4cb952',
-            light: '#84cc16',
-            dark: '#1e8a3c',
-            accent: '#fde68a',
-            speckle: 0.985,
-            seed: 17,
-            normalStrength: 10,
-            normalScale: 1,
-            roughness: [0.86, 1.0],
-            repeat: [22, 22],
+            base: '#4cb952', light: '#84cc16', dark: '#1e8a3c', accent: '#fde68a',
+            speckle: 0.985, seed: 17, normalStrength: 10, normalScale: 1,
+            roughness: [0.86, 1.0], repeat: [22, 22],
           };
     case 'water':
+      if (snow) return {
+        base: '#477c9c', light: '#c7e5f7', dark: '#1e4968',
+        seed: 149, normalStrength: 10, normalScale: 0.9,
+        roughness: [0.12, 0.28], repeat: [16, 16],
+      };
+      if (volcanic) return {
+        base: '#4c3441', light: '#c05c38', dark: '#241b2b',
+        seed: 151, normalStrength: 11, normalScale: 0.9,
+        roughness: [0.18, 0.36], repeat: [16, 16],
+      };
+      if (tropical) return {
+        base: '#087f8c', light: '#5eead4', dark: '#07566b',
+        seed: 157, normalStrength: 9, normalScale: 0.85,
+        roughness: [0.14, 0.3], repeat: [16, 16],
+      };
       return night
         ? {
-            base: '#08264c',
-            light: '#1d4f8c',
-            dark: '#04162e',
-            seed: 73,
-            normalStrength: 9,
-            normalScale: 0.85,
-            roughness: [0.2, 0.34],
-            repeat: [16, 16],
+            base: '#08264c', light: '#1d4f8c', dark: '#04162e',
+            seed: 73, normalStrength: 9, normalScale: 0.85,
+            roughness: [0.2, 0.34], repeat: [16, 16],
           }
         : {
-            base: '#0284c7',
-            light: '#7dd3fc',
-            dark: '#0b5f9e',
-            seed: 53,
-            normalStrength: 9,
-            normalScale: 0.85,
-            roughness: [0.16, 0.3],
-            repeat: [16, 16],
+            base: '#0284c7', light: '#7dd3fc', dark: '#0b5f9e',
+            seed: 53, normalStrength: 9, normalScale: 0.85,
+            roughness: [0.16, 0.3], repeat: [16, 16],
           };
     case 'sand':
       return {
-        base: '#fde68a',
-        light: '#fef3c7',
-        dark: '#e9c77a',
-        seed: 61,
-        normalStrength: 6,
-        normalScale: 0.8,
-        roughness: [0.9, 1.0],
-        repeat: [2, 40],
+        base: volcanic ? '#8c5b45' : snow ? '#dbe7ed' : tropical ? '#e7c27a' : '#fde68a',
+        light: volcanic ? '#c18a62' : snow ? '#ffffff' : tropical ? '#f7df9c' : '#fef3c7',
+        dark: volcanic ? '#563e3a' : snow ? '#8ca5b3' : tropical ? '#b58d54' : '#e9c77a',
+        seed: 61, normalStrength: 6, normalScale: 0.8,
+        roughness: [0.9, 1.0], repeat: [2, 40],
       };
     case 'island':
       return {
-        base: '#16a34a',
-        light: '#22c55e',
-        dark: '#0f7a37',
-        seed: 83,
-        normalStrength: 9,
-        normalScale: 0.9,
-        roughness: [0.86, 1.0],
-        repeat: [3, 3],
+        base: snow ? '#e2edf3' : volcanic ? '#3b353a' : tropical ? '#19734a' : '#16a34a',
+        light: snow ? '#ffffff' : volcanic ? '#7c5145' : tropical ? '#4d9b48' : '#22c55e',
+        dark: snow ? '#91a9b5' : volcanic ? '#211f29' : tropical ? '#0f5132' : '#0f7a37',
+        seed: 83, normalStrength: 9, normalScale: 0.9,
+        roughness: [0.86, 1.0], repeat: [3, 3],
       };
-    case 'track':
-    default:
+    case 'rock':
+      if (snow) return {
+        base: '#657d8c', light: '#c9d9e2', dark: '#344b5b', accent: '#ffffff',
+        speckle: 0.994, seed: 163, normalStrength: 15, normalScale: 1.1,
+        roughness: [0.82, 0.99], repeat: [8, 8],
+      };
+      if (volcanic) return {
+        base: '#514045', light: '#a45f48', dark: '#241f27', accent: '#fb923c',
+        speckle: 0.994, seed: 167, normalStrength: 17, normalScale: 1.1,
+        roughness: [0.88, 1.0], repeat: [8, 8],
+      };
+      if (tropical) return {
+        base: '#526b4c', light: '#9aa66b', dark: '#293e35', accent: '#65a30d',
+        speckle: 0.994, seed: 173, normalStrength: 14, normalScale: 1.1,
+        roughness: [0.84, 1.0], repeat: [8, 8],
+      };
       return night
         ? {
-            base: '#c2410c',
-            light: '#ff6b1a',
-            dark: '#7c2d12',
-            seed: 29,
-            normalStrength: 12,
-            normalScale: 0.9,
-            roughness: [0.8, 1.0],
-            repeat: [1, 1],
+            base: '#34415d', light: '#8290a8', dark: '#1a2439', accent: '#60a5fa',
+            speckle: 0.994, seed: 97, normalStrength: 15, normalScale: 1.1,
+            roughness: [0.82, 0.99], repeat: [8, 8],
           }
         : {
-            base: '#dc4405',
-            light: '#ff781f',
-            dark: '#9a3412',
-            seed: 23,
-            normalStrength: 12,
-            normalScale: 0.9,
-            roughness: [0.8, 1.0],
-            repeat: [1, 1],
+            base: '#6b716c', light: '#a2a08f', dark: '#414d4d', accent: '#d6c4a0',
+            speckle: 0.994, seed: 107, normalStrength: 15, normalScale: 1.1,
+            roughness: [0.84, 1.0], repeat: [8, 8],
+          };
+    case 'track':
+    default:
+      if (volcanic) return {
+        base: '#612d35', light: '#c45a35', dark: '#2c202c', accent: '#fb923c',
+        seed: 181, normalStrength: 15, normalScale: 0.95,
+        roughness: [0.72, 0.94], repeat: [1, 1],
+      };
+      if (snow) return {
+        base: '#82bcd5', light: '#e8f8ff', dark: '#376982', accent: '#ffffff',
+        seed: 191, normalStrength: 10, normalScale: 0.82,
+        roughness: [0.62, 0.9], repeat: [1, 1],
+      };
+      if (tropical) return {
+        base: '#087c68', light: '#34d399', dark: '#064e49', accent: '#bef264',
+        seed: 197, normalStrength: 11, normalScale: 0.86,
+        roughness: [0.7, 0.94], repeat: [1, 1],
+      };
+      return night
+        ? {
+            base: '#16356c', light: '#38bdf8', dark: '#0b173b', accent: '#bae6fd',
+            seed: 29, normalStrength: 12, normalScale: 0.9,
+            roughness: [0.74, 0.96], repeat: [1, 1],
+          }
+        : {
+            base: '#dc4405', light: '#ff781f', dark: '#9a3412', accent: '#ffb36b',
+            seed: 23, normalStrength: 12, normalScale: 0.9,
+            roughness: [0.8, 1.0], repeat: [1, 1],
           };
   }
 }
@@ -330,21 +421,23 @@ function buildTrackAlbedoCanvas(biome: TrackBiome, size: number): HTMLCanvasElem
   ctx.save();
   ctx.scale(scale, scale);
 
-  // Rich anodized Hot Wheels metallic-orange plastic gradient
+  // Each biome gets its own molded-plastic racing surface while retaining
+  // the glossy toy-track finish and the same readable racing-line details.
+  const trackPalette = biome === 'starry_night'
+    ? { edge: '#10234f', mid: '#1e4a91', highlight: '#38bdf8' }
+    : biome === 'volcanic_dusk'
+      ? { edge: '#321f2a', mid: '#8b3d37', highlight: '#fb923c' }
+      : biome === 'alpine_snow'
+        ? { edge: '#548ba7', mid: '#b9e4f5', highlight: '#f8fdff' }
+        : biome === 'tropical_dawn'
+          ? { edge: '#07564f', mid: '#0f9b7a', highlight: '#6ee7b7' }
+          : { edge: '#a83208', mid: '#ff6d1d', highlight: '#ffd19a' };
   const grad = ctx.createLinearGradient(0, 0, 512, 0);
-  if (biome === 'starry_night') {
-    grad.addColorStop(0, '#c2410c');
-    grad.addColorStop(0.14, '#ea580c');
-    grad.addColorStop(0.5, '#ff6b1a');
-    grad.addColorStop(0.86, '#ea580c');
-    grad.addColorStop(1, '#c2410c');
-  } else {
-    grad.addColorStop(0, '#dc4405');
-    grad.addColorStop(0.14, '#ff5e00');
-    grad.addColorStop(0.5, '#ff781f');
-    grad.addColorStop(0.86, '#ff5e00');
-    grad.addColorStop(1, '#dc4405');
-  }
+  grad.addColorStop(0, trackPalette.edge);
+  grad.addColorStop(0.14, trackPalette.mid);
+  grad.addColorStop(0.5, trackPalette.highlight);
+  grad.addColorStop(0.86, trackPalette.mid);
+  grad.addColorStop(1, trackPalette.edge);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -363,7 +456,15 @@ function buildTrackAlbedoCanvas(biome: TrackBiome, size: number): HTMLCanvasElem
   ctx.fillRect(14, 0, 12, 512);
   ctx.fillRect(486, 0, 12, 512);
 
-  ctx.fillStyle = biome === 'starry_night' ? '#38bdf8' : '#0284c7';
+  const rumbleAccent =
+    biome === 'starry_night' || biome === 'alpine_snow'
+      ? '#38bdf8'
+      : biome === 'volcanic_dusk'
+        ? '#fb923c'
+        : biome === 'tropical_dawn'
+          ? '#34d399'
+          : '#0284c7';
+  ctx.fillStyle = rumbleAccent;
   ctx.fillRect(28, 0, 11, 512);
   ctx.fillRect(473, 0, 11, 512);
 
@@ -489,11 +590,14 @@ function createTrackSet(biome: TrackBiome, opts: Required<PbrTextureOptions>): P
         anisotropy,
         repeat,
       );
+  const aoOverride = findOverrideUrl(biome, 'track', 'ao');
+  const aoMap = aoOverride ? loadOverride(aoOverride, false, anisotropy) : undefined;
 
   applyRepeat(map, repeat);
   applyRepeat(normalMap, repeat);
   applyRepeat(roughnessMap, repeat);
-  return { map, normalMap, roughnessMap, normalScale: spec.normalScale, repeat };
+  if (aoMap) applyRepeat(aoMap, repeat);
+  return { map, normalMap, roughnessMap, aoMap, normalScale: spec.normalScale, repeat };
 }
 
 // ---------------------------------------------------------------------------
@@ -631,11 +735,14 @@ function createOrganicSet(
         anisotropy,
         repeat,
       );
+  const aoOverride = findOverrideUrl(biome, kind, 'ao');
+  const aoMap = aoOverride ? loadOverride(aoOverride, false, anisotropy) : undefined;
 
   applyRepeat(map, repeat);
   applyRepeat(normalMap, repeat);
   applyRepeat(roughnessMap, repeat);
-  return { map, normalMap, roughnessMap, normalScale: spec.normalScale, repeat };
+  if (aoMap) applyRepeat(aoMap, repeat);
+  return { map, normalMap, roughnessMap, aoMap, normalScale: spec.normalScale, repeat };
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +922,20 @@ export function getEnvironmentTexture(biome: TrackBiome): THREE.Texture {
   if (cached) return cached;
   const canvas =
     biome === 'starry_night' ? buildNightEnvironmentCanvas() : buildDayEnvironmentCanvas();
+  if (biome !== 'coastal_day' && biome !== 'starry_night') {
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const tint =
+        biome === 'volcanic_dusk' ? 'rgba(157, 54, 37, 0.3)' :
+        biome === 'alpine_snow' ? 'rgba(173, 211, 237, 0.32)' :
+        'rgba(22, 125, 83, 0.24)';
+      ctx.save();
+      ctx.globalCompositeOperation = 'color';
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.name = `env-equirect-${biome}`;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -875,31 +996,54 @@ function buildCarbonRoughness(size: number): Float32Array {
 }
 
 function buildTireTreadMaps(size: number): {
+  albedo: Uint8Array;
   height: Float32Array;
   roughness: Float32Array;
 } {
-  // 2:1 layout matching the legacy 128x64 tread sleeve design (block alternation)
+  // 2:1 tile. Staggered chevron blocks, three drainage grooves and shoulder
+  // sipes give the tyre a real racing-compound read instead of a flat black tube.
   const width = size;
   const heightPx = Math.max(8, Math.floor(size / 2));
+  const albedo = new Uint8Array(width * heightPx * 4);
   const height = new Float32Array(width * heightPx);
   const roughness = new Float32Array(width * heightPx);
+
   for (let y = 0; y < heightPx; y++) {
     for (let x = 0; x < width; x++) {
-      const u = (x / width) * 128;
-      const v = (y / heightPx) * 64;
-      const bx = u % 32;
-      const blockA = bx >= 3 && bx <= 17 && v >= 4 && v <= 26;
-      const blockB = bx >= 17 && bx <= 31 && v >= 38 && v <= 60;
-      const centerGroove = v >= 29 && v <= 35;
-      const grain = (hash2(x, y, 19) - 0.5) * 0.05;
-      let h = 0.4 + grain;
-      if (blockA || blockB) h = 0.72 + grain;
-      if (centerGroove) h = 0.22 + grain;
+      const u = (x / width) * 64;
+      const v = (y / heightPx) * 32;
+      const row = Math.floor(v / 8);
+      const offset = row % 2 === 0 ? 0 : 16;
+      const laneU = ((u + offset) % 32 + 32) % 32;
+      const laneV = v % 8;
+      const shoulder = laneV < 1.2 || laneV > 6.8;
+      const centerGroove = laneU > 14.3 && laneU < 17.7;
+      const outerGroove = (laneU > 2.0 && laneU < 3.2) || (laneU > 28.8 && laneU < 30.0);
+      const blockA = laneU > 4.1 && laneU < 13.7 && laneV > 1.0 && laneV < 6.7;
+      const blockB = laneU > 18.3 && laneU < 27.9 && laneV > 1.0 && laneV < 6.7;
+      const siping = (Math.floor(u * 2.4 + row * 3) % 7 === 0) && (blockA || blockB);
+      const grain = (hash2(x, y, 19) - 0.5) * 0.055;
+
+      let h = 0.39 + grain;
+      if (blockA || blockB) h = (siping ? 0.56 : 0.76) + grain;
+      if (centerGroove || outerGroove) h = 0.17 + grain;
+      if (shoulder) h = 0.32 + grain;
       height[y * width + x] = clamp01(h);
-      roughness[y * width + x] = blockA || blockB ? 0.84 : 0.92;
+
+      const rough = shoulder ? 0.88 : blockA || blockB ? 0.82 : 0.95;
+      roughness[y * width + x] = rough + grain * 0.25;
+
+      const rubberBase = shoulder ? 33 : blockA || blockB ? 41 : 21;
+      const wear = 0.88 + hash2(x, y, 37) * 0.16 + grain;
+      const value = Math.max(8, Math.min(64, rubberBase * wear));
+      const o = (y * width + x) * 4;
+      albedo[o] = Math.round(value * 0.88);
+      albedo[o + 1] = Math.round(value * 0.94);
+      albedo[o + 2] = Math.round(value);
+      albedo[o + 3] = 255;
     }
   }
-  return { height, roughness };
+  return { albedo, height, roughness };
 }
 
 function buildFlakeField(size: number): Float32Array {
@@ -909,6 +1053,37 @@ function buildFlakeField(size: number): Float32Array {
       field[y * size + x] = clamp01(
         0.5 + (hash2(x, y, 131) - 0.5) * 0.9 + (hash2(x, y, 67) - 0.5) * 0.25,
       );
+    }
+  }
+  return field;
+}
+
+function buildPaintFlakeAlbedo(size: number): Uint8Array {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const coarse = hash2(Math.floor(x / 2), Math.floor(y / 2), 241);
+      const fine = hash2(x, y, 251);
+      const sparkle = coarse > 0.989 ? 1 : coarse > 0.965 ? 0.45 : 0;
+      const value = Math.round(224 + fine * 18 + sparkle * 13);
+      const o = (y * size + x) * 4;
+      data[o] = value;
+      data[o + 1] = value;
+      data[o + 2] = Math.min(255, value + 2);
+      data[o + 3] = 255;
+    }
+  }
+  return data;
+}
+
+function buildPaintRoughnessField(size: number): Float32Array {
+  const field = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const flake = hash2(x, y, 173);
+      const micro = hash2(x, y, 179);
+      const broad = fbm(x / size, y / size, { period: 4, octaves: 2, seed: 263 });
+      field[y * size + x] = clamp01(0.62 + flake * 0.14 + micro * 0.06 + broad * 0.12);
     }
   }
   return field;
@@ -933,7 +1108,7 @@ function buildFabricField(size: number): { height: Float32Array; roughness: Floa
 
 function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const anisotropy = opts.anisotropy;
-  const size = opts.lowQuality ? 64 : 128;
+  const size = opts.lowQuality ? 64 : 256;
 
   const carbon = buildCarbonWeave(size);
   const carbonRepeat: [number, number] = [8, 8];
@@ -962,7 +1137,15 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const treadSize = size * 2;
   const tread = buildTireTreadMaps(treadSize);
   const treadRepeat: [number, number] = [4, 1];
-  const treadNormal = makeDataTexture(
+  const treadMap = makePixelCanvasTexture(
+    tread.albedo,
+    treadSize,
+    treadSize / 2,
+    true,
+    anisotropy,
+    treadRepeat,
+  );
+  const treadNormal = makePixelCanvasTexture(
     heightFieldToNormal(treadSize, treadSize / 2, tread.height, 11),
     treadSize,
     treadSize / 2,
@@ -970,7 +1153,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     anisotropy,
     treadRepeat,
   );
-  const treadRoughness = makeDataTexture(
+  const treadRoughness = makePixelCanvasTexture(
     heightFieldToGray(treadSize, treadSize / 2, tread.roughness, 0, 1),
     treadSize,
     treadSize / 2,
@@ -979,10 +1162,41 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     treadRepeat,
   );
 
-  const flakeSize = opts.lowQuality ? 64 : 128;
-  const flakeRepeat: [number, number] = [10, 10];
+  // Poly Haven's Rubberized Track maps (CC0, 1K) add scanned micro-grain to
+  // the tyre tread. The local albedo/normal/roughness maps remain the fallback.
+  loadOptionalPolyHavenMap(
+    treadMap,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubberized_track/rubberized_track_diff_1k.jpg',
+  );
+  loadOptionalPolyHavenMap(
+    treadNormal,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubberized_track/rubberized_track_nor_gl_1k.jpg',
+  );
+  loadOptionalPolyHavenMap(
+    treadRoughness,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/rubberized_track/rubberized_track_rough_1k.png',
+  );
+
+  const flakeSize = opts.lowQuality ? 64 : 192;
+  const flakeRepeat: [number, number] = [8, 8];
+  const paintFlakeMap = makeDataTexture(
+    buildPaintFlakeAlbedo(flakeSize),
+    flakeSize,
+    flakeSize,
+    true,
+    anisotropy,
+    flakeRepeat,
+  );
   const paintFlakeNormal = makeDataTexture(
     heightFieldToNormal(flakeSize, flakeSize, buildFlakeField(flakeSize), 1.4),
+    flakeSize,
+    flakeSize,
+    false,
+    anisotropy,
+    flakeRepeat,
+  );
+  const paintRoughnessMap = makeDataTexture(
+    heightFieldToGray(flakeSize, flakeSize, buildPaintRoughnessField(flakeSize), 0, 1),
     flakeSize,
     flakeSize,
     false,
@@ -1014,8 +1228,10 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
 
   return {
     carbon: carbonSet,
-    tireTread: { normalMap: treadNormal, roughnessMap: treadRoughness, normalScale: 0.9 },
+    tireTread: { map: treadMap, normalMap: treadNormal, roughnessMap: treadRoughness, normalScale: 1.15 },
+    paintFlakeMap,
     paintFlakeNormal,
+    paintRoughnessMap,
     suitFabric,
   };
 }

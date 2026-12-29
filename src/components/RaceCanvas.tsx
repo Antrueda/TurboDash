@@ -21,6 +21,16 @@ import {
   createTireEmissionProfile,
 } from '../game/tireParticleSystem';
 import {
+  computeWheelSuspensionPose,
+  createWheelSuspensionPose,
+  type WheelSuspensionInput,
+} from '../game/vehicleDynamics';
+import {
+  computeKartLightingFeedback,
+  createKartLightingFeedback,
+  type KartLightingInput,
+} from '../game/racingFeedback';
+import {
   buildTrackAndEnvironment,
   createAllKartRigs,
   KartRig,
@@ -34,6 +44,9 @@ import {
   HudSnapshot,
   InputState,
   KartPreset,
+  ItemType,
+  KartSimState,
+  KartSurfaceType,
   PlayerHudSummary,
   PlayMode,
   TrackDef,
@@ -54,6 +67,7 @@ interface RaceCanvasProps {
   player2PresetIndex: number;
   raceRunId: number;
   accessibility: AccessibilitySettings;
+  freeCameraMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
   input2Ref: React.MutableRefObject<InputState>;
   onlineRoomRef: React.MutableRefObject<OnlineRoomStatePayload | null>;
@@ -79,6 +93,29 @@ const _zAxis = new THREE.Vector3(0, 0, 1);
 const _armDir = new THREE.Vector3();
 const _armPose = createDriverArmPose();
 const _tireProfile = createTireEmissionProfile();
+const _wheelSuspensionInput: WheelSuspensionInput = {
+  wheelIndex: 0,
+  wheelSpin: 0,
+  speed: 0,
+  surfaceType: 'track',
+  airborne: false,
+  jumpVy: 0,
+  impactIntensity: 0,
+  impactStaggerTimer: 0,
+};
+const _wheelSuspensionPose = createWheelSuspensionPose();
+const _kartLightingInput: KartLightingInput = {
+  speed: 0,
+  braking: false,
+  boostTimer: 0,
+  gearShiftTimer: 0,
+  driftDir: 0,
+  driftCharge: 0,
+  impactIntensity: 0,
+  impactStaggerTimer: 0,
+  wallScrapeTimer: 0,
+};
+const _kartLightingFeedback = createKartLightingFeedback();
 const _sparkVelDir = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
@@ -260,6 +297,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   player2PresetIndex,
   raceRunId,
   accessibility,
+  freeCameraMode,
   inputRef,
   input2Ref,
   onlineRoomRef,
@@ -282,6 +320,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   const preset2IdxRef = useRef(player2PresetIndex);
   const runIdRef = useRef(raceRunId);
   const accessRef = useRef(accessibility);
+  const freeCameraModeRef = useRef(freeCameraMode);
   const onlineSlotRef = useRef(onlineSlot);
   const onSendOnlineInputRef = useRef(onSendOnlineInput);
   const onHudRef = useRef(onHudUpdate);
@@ -299,6 +338,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   preset2IdxRef.current = player2PresetIndex;
   runIdRef.current = raceRunId;
   accessRef.current = accessibility;
+  freeCameraModeRef.current = freeCameraMode;
   onlineSlotRef.current = onlineSlot;
   onSendOnlineInputRef.current = onSendOnlineInput;
   onHudRef.current = onHudUpdate;
@@ -325,17 +365,34 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    // Cap render resolution slightly lower on touch devices to preserve frame
+    // pacing on high-DPI phones and tablets without changing desktop quality.
+    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+    const pixelRatioCap = isTouchDevice ? 1.5 : 2;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, pixelRatioCap),
+    );
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = isSoftwareGl ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
     const camera2 = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
+    const freeCameraPosition = new THREE.Vector3();
+    const freeCameraForward = new THREE.Vector3();
+    const freeCameraRight = new THREE.Vector3();
+    const freeCameraKeys = new Set<string>();
+    let freeCameraWasActive = false;
+    let freeCameraYaw = 0;
+    let freeCameraPitch = 0;
+    let freeCameraDragging = false;
+    let freeCameraPointerX = 0;
+    let freeCameraPointerY = 0;
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const hemiLight = new THREE.HemisphereLight('#b8e6ff', '#cbd5e1', 0.85);
@@ -417,6 +474,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       streak: false,
     }));
     let particleCursor = 0;
+    const boostTrailCooldowns = new Map<string, number>();
+    const surfaceTrailCooldowns = new Map<string, number>();
+    const itemVisualStates = new Map<string, { item: ItemType; charges: number }>();
+    const activeItemVisuals = new Map<string, ItemType>();
+    let itemVisualsPrimed = false;
 
     function spawnParticle(
       x: number,
@@ -442,6 +504,26 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       p.maxLife = maxLife;
       p.color = color;
       p.streak = streak;
+    }
+
+    function spawnSurfaceEntryEffect(kart: KartSimState, surface: KartSurfaceType) {
+      if (surface === 'track') return;
+      const count = surface === 'water' ? 18 : surface === 'sand' ? 10 : 7;
+      const color = surface === 'water' ? '#7dd3fc' : surface === 'sand' ? '#d6b47c' : '#86efac';
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const speed = surface === 'water' ? 2.2 + Math.random() * 3.8 : 1.2 + Math.random() * 2.6;
+        spawnParticle(
+          kart.worldX + Math.cos(angle) * 0.55,
+          kart.worldY + 0.12,
+          kart.worldZ + Math.sin(angle) * 0.55,
+          Math.cos(angle) * speed,
+          surface === 'water' ? 2.4 + Math.random() * 3.2 : 0.8 + Math.random() * 1.8,
+          Math.sin(angle) * speed,
+          color,
+          surface === 'water' ? 0.58 : 0.38,
+        );
+      }
     }
 
     // Pooled InstancedMesh volumetric tire smoke & wet spray puffs
@@ -497,6 +579,172 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       s.color = color;
     }
 
+    function spawnImpactBurst(
+      x: number,
+      y: number,
+      z: number,
+      intensity: number,
+      color: string,
+    ) {
+      const strength = Math.min(1, Math.max(0.2, intensity));
+      spawnSmoke(
+        x,
+        y,
+        z,
+        (Math.random() - 0.5) * 1.8,
+        0.75 + strength * 1.45,
+        (Math.random() - 0.5) * 1.8,
+        color,
+        0.62 + strength * 0.42,
+        0.42 + strength * 0.12,
+      );
+      const sparkCount = 5 + Math.round(strength * 5);
+      for (let i = 0; i < sparkCount; i++) {
+        spawnParticle(
+          x + (Math.random() - 0.5) * 0.55,
+          y + (Math.random() - 0.5) * 0.35,
+          z + (Math.random() - 0.5) * 0.55,
+          (Math.random() - 0.5) * (5 + strength * 3),
+          1.8 + Math.random() * (2.4 + strength * 2),
+          (Math.random() - 0.5) * (5 + strength * 3),
+          i % 3 === 0 ? '#ffffff' : color,
+          0.2 + strength * 0.1,
+          true,
+        );
+      }
+    }
+
+    function spawnItemBurst(kart: KartSimState, item: ItemType, action: 'pickup' | 'use') {
+      if (item === 'none') return;
+      const sample = sampleTrackAtS(activeTrack, kart.s);
+      const palette =
+        item === 'turbo'
+          ? ['#38bdf8', '#e0f2fe', '#0ea5e9']
+          : item === 'triple_boost'
+            ? ['#fb923c', '#facc15', '#fff7ed']
+            : ['#facc15', '#f472b6', '#a78bfa'];
+
+      if (action === 'pickup') {
+        spawnSmoke(kart.worldX, kart.worldY + 0.65, kart.worldZ, 0, 0.9, 0, palette[0], 0.72, 0.42);
+        for (let i = 0; i < 12; i++) {
+          const angle = (i / 12) * Math.PI * 2;
+          const speed = 2.5 + Math.random() * 2.1;
+          spawnParticle(
+            kart.worldX + Math.cos(angle) * 0.22,
+            kart.worldY + 0.7,
+            kart.worldZ + Math.sin(angle) * 0.22,
+            Math.cos(angle) * speed,
+            1.5 + Math.random() * 2.2,
+            Math.sin(angle) * speed,
+            palette[i % palette.length],
+            0.32 + Math.random() * 0.08,
+            i % 3 === 0,
+          );
+        }
+        return;
+      }
+
+      if (item === 'turbo') {
+        // A concentrated cyan burst that stretches backward with the kart's motion.
+        for (let i = 0; i < 14; i++) {
+          const side = (Math.random() - 0.5) * 1.35;
+          const trailSpeed = 4.5 + Math.random() * 4.2;
+          spawnParticle(
+            kart.worldX - sample.tx * 1.05 + sample.rx * side,
+            kart.worldY + 0.35 + Math.random() * 0.55,
+            kart.worldZ - sample.tz * 1.05 + sample.rz * side,
+            -sample.tx * trailSpeed + sample.rx * (Math.random() - 0.5) * 2.4,
+            0.7 + Math.random() * 1.7,
+            -sample.tz * trailSpeed + sample.rz * (Math.random() - 0.5) * 2.4,
+            palette[i % palette.length],
+            0.24 + Math.random() * 0.08,
+            true,
+          );
+        }
+      } else if (item === 'triple_boost') {
+        // Three separate exhaust pulses make each remaining charge visually distinct.
+        for (let pulse = 0; pulse < 3; pulse++) {
+          const sideOffset = (pulse - 1) * 0.72;
+          for (let i = 0; i < 5; i++) {
+            const side = sideOffset + (Math.random() - 0.5) * 0.34;
+            const trailSpeed = 3.5 + Math.random() * 4.5;
+            spawnParticle(
+              kart.worldX - sample.tx * (0.9 + pulse * 0.22) + sample.rx * side,
+              kart.worldY + 0.32 + Math.random() * 0.4,
+              kart.worldZ - sample.tz * (0.9 + pulse * 0.22) + sample.rz * side,
+              -sample.tx * trailSpeed + sample.rx * (Math.random() - 0.5) * 1.6,
+              0.9 + Math.random() * 1.7,
+              -sample.tz * trailSpeed + sample.rz * (Math.random() - 0.5) * 1.6,
+              palette[(pulse + i) % palette.length],
+              0.25 + Math.random() * 0.07,
+              true,
+            );
+          }
+        }
+        spawnSmoke(
+          kart.worldX - sample.tx * 0.8,
+          kart.worldY + 0.35,
+          kart.worldZ - sample.tz * 0.8,
+          0,
+          0.65,
+          0,
+          palette[0],
+          0.66,
+          0.38,
+        );
+      } else {
+        // Star activation radiates a bright, multicolour halo around the kart.
+        spawnSmoke(kart.worldX, kart.worldY + 0.75, kart.worldZ, 0, 1.2, 0, palette[0], 1.05, 0.5);
+        for (let i = 0; i < 22; i++) {
+          const angle = (i / 22) * Math.PI * 2;
+          const speed = 3.2 + Math.random() * 3.4;
+          spawnParticle(
+            kart.worldX + Math.cos(angle) * 0.45,
+            kart.worldY + 0.75 + (Math.random() - 0.5) * 0.55,
+            kart.worldZ + Math.sin(angle) * 0.45,
+            Math.cos(angle) * speed,
+            1.4 + Math.random() * 3.2,
+            Math.sin(angle) * speed,
+            palette[i % palette.length],
+            0.35 + Math.random() * 0.1,
+            true,
+          );
+        }
+      }
+    }
+
+    function updateItemVisualEffects() {
+      if (!itemVisualsPrimed) {
+        itemVisualStates.clear();
+        for (const kart of raceState.karts) {
+          itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
+        }
+        itemVisualsPrimed = true;
+        return;
+      }
+
+      for (const kart of raceState.karts) {
+        const previous = itemVisualStates.get(kart.id);
+        if (previous) {
+          const itemChanged = previous.item !== kart.item;
+          const chargeConsumed =
+            previous.item !== 'none' && kart.itemCharges < previous.charges;
+
+          if (previous.item !== 'none' && (itemChanged || chargeConsumed)) {
+            spawnItemBurst(kart, previous.item, 'use');
+            activeItemVisuals.set(kart.id, previous.item);
+          }
+          if (kart.item !== 'none' && itemChanged) {
+            spawnItemBurst(kart, kart.item, 'pickup');
+          }
+        }
+        if (kart.boostTimer <= 0 && kart.starTimer <= 0) {
+          activeItemVisuals.delete(kart.id);
+        }
+        itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
+      }
+    }
+
     // Pooled InstancedMesh 3D rain streaks
     const rainGeo = new THREE.BoxGeometry(0.036, 1.65, 0.036);
     const rainMat = new THREE.MeshBasicMaterial({
@@ -546,6 +794,39 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         sunLight.intensity = 1.15 - rain * 0.42 - mist * 0.3;
         sceneFog.near = 150 - rain * 112 - mist * 140;
         sceneFog.far = 420 - rain * 225 - mist * 315;
+      } else if (track.biome === 'volcanic_dusk') {
+        _bgColor.set('#482432').lerp(_cNightSkyRain, rain * 0.38).lerp(_color.set('#6e4550'), mist * 0.5);
+        _fogColor.set('#935248').lerp(_color.set('#493743'), rain * 0.55).lerp(_color.set('#b16d60'), mist * 0.32);
+        _domeTint.set('#d17b55').lerp(_color.set('#7c4b53'), rain * 0.5).lerp(_color.set('#d5a08d'), mist * 0.45);
+        _hemiSky.set('#f0a078').lerp(_color.set('#9a6570'), Math.max(rain, mist));
+        _sunColor.set('#ff9a58').lerp(_color.set('#b77963'), Math.max(rain, mist));
+        hemiLight.groundColor.set('#3f3038');
+        hemiLight.intensity = 0.78 - rain * 0.18 + mist * 0.04;
+        sunLight.intensity = 1.42 - rain * 0.48 - mist * 0.34;
+        sceneFog.near = 112 - rain * 55 - mist * 65;
+        sceneFog.far = 330 - rain * 120 - mist * 145;
+      } else if (track.biome === 'alpine_snow') {
+        _bgColor.set('#b9d8e9').lerp(_color.set('#829eaf'), rain * 0.45).lerp(_color.set('#dbeaf2'), mist * 0.55);
+        _fogColor.set('#dbeaf2').lerp(_color.set('#8ca7b7'), rain * 0.5).lerp(_color.set('#e9f3f8'), mist * 0.35);
+        _domeTint.set('#e7f5fc').lerp(_color.set('#9fb8c8'), rain * 0.35).lerp(_color.set('#ffffff'), mist * 0.2);
+        _hemiSky.set('#dceefa').lerp(_color.set('#94afc0'), Math.max(rain, mist));
+        _sunColor.set('#e7f5ff').lerp(_color.set('#aabfcb'), Math.max(rain, mist));
+        hemiLight.groundColor.set('#647b8b');
+        hemiLight.intensity = 0.96 - rain * 0.18 + mist * 0.02;
+        sunLight.intensity = 1.68 - rain * 0.52 - mist * 0.34;
+        sceneFog.near = 118 - rain * 72 - mist * 88;
+        sceneFog.far = 365 - rain * 145 - mist * 175;
+      } else if (track.biome === 'tropical_dawn') {
+        _bgColor.set('#91d8c2').lerp(_color.set('#557d83'), rain * 0.42).lerp(_color.set('#c3ead3'), mist * 0.48);
+        _fogColor.set('#c3ead3').lerp(_color.set('#648b8a'), rain * 0.48).lerp(_color.set('#d8f0df'), mist * 0.32);
+        _domeTint.set('#b9efd6').lerp(_color.set('#648b91'), rain * 0.4).lerp(_color.set('#e0f3d9'), mist * 0.38);
+        _hemiSky.set('#b8e9d4').lerp(_color.set('#739c97'), Math.max(rain, mist));
+        _sunColor.set('#f8d99a').lerp(_color.set('#9ab4ad'), Math.max(rain, mist));
+        hemiLight.groundColor.set('#245c43');
+        hemiLight.intensity = 0.92 - rain * 0.22 + mist * 0.04;
+        sunLight.intensity = 1.62 - rain * 0.7 - mist * 0.45;
+        sceneFog.near = 120 - rain * 74 - mist * 95;
+        sceneFog.far = 360 - rain * 150 - mist * 185;
       } else {
         _bgColor.copy(_cDaySkySun).lerp(_cDaySkyRain, rain).lerp(_cDaySkyFog, mist);
         _fogColor.copy(_cDayFogSun).lerp(_cDayFogRain, rain).lerp(_cDayFogMist, mist);
@@ -593,11 +874,42 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         scene.remove(trackScene.group);
         trackScene.dispose();
       }
-      trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl);
+      trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl, isTouchDevice);
       scene.add(trackScene.group);
+      // Lower sun / moon angles create readable long shadows and stronger surface relief.
+      // Keep the shadow camera centred on the course origin for both biomes.
+      const isNight = track.biome === 'starry_night';
+      // Expand the shadow frustum with epic circuits so distant course sections
+      // keep readable contact shadows instead of falling outside the light camera.
+      const trackExtent = track.samples.reduce(
+        (extent, sample) => Math.max(extent, Math.abs(sample.x), Math.abs(sample.z)),
+        0,
+      );
+      const shadowExtent = Math.max(115, trackExtent + 42);
+      const shadowCamera = sunLight.shadow.camera as THREE.OrthographicCamera;
+      shadowCamera.left = -shadowExtent;
+      shadowCamera.right = shadowExtent;
+      shadowCamera.top = shadowExtent;
+      shadowCamera.bottom = -shadowExtent;
+      shadowCamera.updateProjectionMatrix();
+
+      // Match the light source to the visible sun / moon placed by sceneBuilder.
+      const dusk = track.biome === 'volcanic_dusk';
+      const snow = track.biome === 'alpine_snow';
+      sunLight.position.set(
+        isNight ? 140 : dusk ? -175 : snow ? -90 : -145,
+        isNight ? 44 : dusk ? 28 : snow ? 96 : 58,
+        isNight ? -175 : dusk ? -118 : snow ? -145 : -175,
+      );
+      sunLight.target.position.set(0, 0, 0);
+      sunLight.target.updateMatrixWorld();
+      sunLight.shadow.needsUpdate = true;
       // Biome-specific equirect procedural sky; three converts it to PMREM automatically.
       scene.environment = getEnvironmentTexture(track.biome);
-      scene.environmentIntensity = track.biome === 'starry_night' ? 0.55 : 0.85;
+      scene.environmentIntensity =
+        track.biome === 'starry_night' ? 0.55 :
+        track.biome === 'alpine_snow' ? 0.96 :
+        track.biome === 'volcanic_dusk' ? 0.78 : 0.88;
     }
 
     rebuildTrackScene(activeTrack);
@@ -710,6 +1022,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let prevOnlineBoostTimer = 0;
     let prevOnlineAirborne = false;
     let prevOnlineItem = 'none';
+    let prevOnlineSurface: KartSurfaceType = 'track';
     let prevOnlineLap = 1;
     let prevOnlineStaggerTimer = 0;
 
@@ -756,7 +1069,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         () => ({ width: viewW, height: viewH }),
       );
       composer.addPass(scenePass);
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(viewW, viewH), 0.35, 0.45, 0.82);
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(viewW, viewH), 0.36, 0.42, 0.74);
       composer.addPass(bloomPass);
       outputPass = new OutputPass();
       composer.addPass(outputPass);
@@ -778,6 +1091,68 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let lastTime = performance.now();
     let hudTimer = 0;
     let animClock = 0;
+
+    const freeCameraMovementCodes = new Set([
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+      'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
+    ]);
+    const onFreeCameraKeyDown = (event: KeyboardEvent) => {
+      if (!freeCameraModeRef.current || !freeCameraMovementCodes.has(event.code)) return;
+      event.preventDefault();
+      freeCameraKeys.add(event.code);
+    };
+    const onFreeCameraKeyUp = (event: KeyboardEvent) => {
+      freeCameraKeys.delete(event.code);
+    };
+    const onFreeCameraPointerDown = (event: PointerEvent) => {
+      if (!freeCameraModeRef.current || event.button !== 0) return;
+      freeCameraDragging = true;
+      freeCameraPointerX = event.clientX;
+      freeCameraPointerY = event.clientY;
+      renderer.domElement.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    };
+    const onFreeCameraPointerMove = (event: PointerEvent) => {
+      if (!freeCameraModeRef.current || !freeCameraDragging) return;
+      const dx = event.clientX - freeCameraPointerX;
+      const dy = event.clientY - freeCameraPointerY;
+      freeCameraPointerX = event.clientX;
+      freeCameraPointerY = event.clientY;
+      freeCameraYaw -= dx * 0.0032;
+      freeCameraPitch = THREE.MathUtils.clamp(freeCameraPitch - dy * 0.0032, -1.48, 1.48);
+      event.preventDefault();
+    };
+    const onFreeCameraPointerUp = (event: PointerEvent) => {
+      freeCameraDragging = false;
+      if (renderer.domElement.hasPointerCapture(event.pointerId)) {
+        renderer.domElement.releasePointerCapture(event.pointerId);
+      }
+    };
+    const onFreeCameraWheel = (event: WheelEvent) => {
+      if (!freeCameraModeRef.current) return;
+      const forward = Math.cos(freeCameraPitch);
+      freeCameraPosition.x += Math.sin(freeCameraYaw) * forward * Math.sign(event.deltaY) * 2.4;
+      freeCameraPosition.y += Math.sin(freeCameraPitch) * Math.sign(event.deltaY) * 2.4;
+      freeCameraPosition.z -= Math.cos(freeCameraYaw) * forward * Math.sign(event.deltaY) * 2.4;
+      event.preventDefault();
+    };
+    const onFreeCameraContextMenu = (event: MouseEvent) => {
+      if (freeCameraModeRef.current) event.preventDefault();
+    };
+    const onFreeCameraBlur = () => {
+      freeCameraKeys.clear();
+      freeCameraDragging = false;
+    };
+    window.addEventListener('keydown', onFreeCameraKeyDown, { passive: false });
+    window.addEventListener('keyup', onFreeCameraKeyUp);
+    renderer.domElement.addEventListener('pointerdown', onFreeCameraPointerDown);
+    renderer.domElement.addEventListener('pointermove', onFreeCameraPointerMove);
+    renderer.domElement.addEventListener('pointerup', onFreeCameraPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onFreeCameraPointerUp);
+    renderer.domElement.addEventListener('wheel', onFreeCameraWheel, { passive: false });
+    renderer.domElement.addEventListener('contextmenu', onFreeCameraContextMenu);
+
 
     function buildHudSnapshot(): HudSnapshot {
       const player = getPrimaryKart();
@@ -801,6 +1176,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const p2Summary: PlayerHudSummary | undefined = p2Kart
         ? {
             name: p2Kart.name,
+            surfaceType: p2Kart.surfaceType,
+            canRecover: p2Kart.surfaceType !== 'track' ||
+              Math.abs(p2Kart.lateral) > raceState.track.halfWidth - 0.75,
             lap: p2Kart.lap,
             rank: p2Kart.rank,
             speedKmh: Math.round(Math.abs(p2Kart.speed) * 3.1),
@@ -842,6 +1220,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         weatherMode: raceState.weatherMode,
         weather: raceState.weather,
         gripFactor: raceState.gripFactor,
+        surfaceType: player.surfaceType,
+        canRecover: player.surfaceType !== 'track' ||
+          Math.abs(player.lateral) > raceState.track.halfWidth - 0.75,
         p2: p2Summary,
         standings,
         minimapKarts: raceState.karts.map((k) => ({
@@ -886,6 +1267,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const pSample = sampleTrackAtS(activeTrack, kart.s);
       const isFirstPerson =
         currentSettings.cameraMode === 'first_person' && currentPhase !== 'gameover';
+      const driftBlend = THREE.MathUtils.clamp(kart.driftCharge / 2, 0, 1);
 
       if (currentPhase === 'gameover') {
         const backDist = 11.5;
@@ -920,24 +1302,39 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           kart.worldZ + dirZ * 15.0 + pSample.uz * (0.36 + pitchLift),
         );
       } else {
-        const backDist = 8.8;
-        const heightDist = 4.2;
+        // Give the chase camera a little more breathing room as speed rises.
+        const speedBlend = THREE.MathUtils.clamp(Math.abs(kart.speed) / 48, 0, 1);
+        const backDist = 8.8 + speedBlend * 0.85;
+        const heightDist = 4.2 + speedBlend * 0.28;
         const sinH = Math.sin(kart.heading);
         const cosH = Math.cos(kart.heading);
         const dirX = pSample.tx * cosH + pSample.rx * sinH;
         const dirY = pSample.ty * cosH + pSample.ry * sinH;
         const dirZ = pSample.tz * cosH + pSample.rz * sinH;
 
-        cam.up.set(0, 1, 0);
+        // A restrained roll makes cornering weight visible without causing
+        // motion sickness; reduced-camera-motion also softens the effect.
+        const cameraMotionScale = currentSettings.reducedCameraMotion ? 0.22 : 1;
+        // Keep the exit of a committed drift visible by looking into the slide.
+        const driftCameraOffset = kart.driftDir * driftBlend * 0.58 * cameraMotionScale;
+        const cameraRoll = THREE.MathUtils.clamp(
+          kart.visualTilt * (currentSettings.reducedCameraMotion ? 0.035 : 0.14),
+          -0.04,
+          0.04,
+        );
+        cam.up
+          .set(0, 1, 0)
+          .addScaledVector(_vX.set(pSample.rx, pSample.ry, pSample.rz), -cameraRoll)
+          .normalize();
         tgtPos.set(
-          kart.worldX - dirX * backDist + pSample.ux * heightDist,
-          kart.worldY - dirY * backDist + pSample.uy * heightDist,
-          kart.worldZ - dirZ * backDist + pSample.uz * heightDist,
+          kart.worldX - dirX * backDist - pSample.rx * driftCameraOffset * 0.32 + pSample.ux * heightDist,
+          kart.worldY - dirY * backDist - pSample.ry * driftCameraOffset * 0.32 + pSample.uy * heightDist,
+          kart.worldZ - dirZ * backDist - pSample.rz * driftCameraOffset * 0.32 + pSample.uz * heightDist,
         );
         tgtLook.set(
-          kart.worldX + dirX * 9.5 + pSample.ux * 1.4,
-          kart.worldY + dirY * 9.5 + pSample.uy * 1.4,
-          kart.worldZ + dirZ * 9.5 + pSample.uz * 1.4,
+          kart.worldX + dirX * (9.5 + speedBlend * 2.5) + pSample.rx * driftCameraOffset * 0.82 + pSample.ux * 1.4,
+          kart.worldY + dirY * (9.5 + speedBlend * 2.5) + pSample.ry * driftCameraOffset * 0.82 + pSample.uy * 1.4,
+          kart.worldZ + dirZ * (9.5 + speedBlend * 2.5) + pSample.rz * driftCameraOffset * 0.82 + pSample.uz * 1.4,
         );
       }
 
@@ -991,8 +1388,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const staggerFovDip = -3.8 * stagger;
       const targetFov = currentSettings.reducedCameraMotion
         ? baseFov + staggerFovDip * 0.35
-        : baseFov +
-          Math.min(12, (kart.speed / 50) * 8 + (kart.boostTimer > 0 ? 4 : 0)) +
+: baseFov +
+          Math.min(
+            13.5,
+            (Math.abs(kart.speed) / 50) * 8 +
+              (kart.boostTimer > 0 ? 4 : 0) +
+              (kart.driftDir !== 0 ? driftBlend * 1.5 : 0),
+          ) +
           staggerFovDip;
       if (Math.abs(cam.fov - targetFov) > 0.1) {
         cam.fov += (targetFov - cam.fov) * Math.min(1, 10 * dt);
@@ -1017,6 +1419,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
       if (needRebuildKarts) {
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        activeItemVisuals.clear();
+        itemVisualsPrimed = false;
       }
 
       const blend = isSoftwareGl ? 1 : Math.min(1, 14 * dt);
@@ -1069,12 +1474,25 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         k.gearShiftTimer = nk.gearShiftTimer ?? 0;
         k.gearShiftDir = nk.gearShiftDir ?? 1;
         k.impactSide = nk.impactSide ?? 0;
+        const nextSurfaceType = nk.surfaceType ?? 'track';
+        const nextWaterDepth = nk.waterDepth ?? 0;
+        const nextSurfaceGroundY = Number.isFinite(nk.surfaceGroundY)
+          ? nk.surfaceGroundY
+          : sampleTrackAtS(activeTrack, k.s).y;
+        if (nextSurfaceType !== k.surfaceType) {
+          k.surfaceType = nextSurfaceType;
+          k.waterDepth = nextWaterDepth;
+          k.surfaceGroundY = nextSurfaceGroundY;
+        } else {
+          k.waterDepth += (nextWaterDepth - k.waterDepth) * blend;
+          k.surfaceGroundY += (nextSurfaceGroundY - k.surfaceGroundY) * blend;
+        }
         k.wheelSpin += k.speed * dt * 1.15;
 
         const samp = sampleTrackAtS(activeTrack, k.s);
-        k.worldX = samp.x + samp.rx * k.lateral + samp.ux * k.jumpY;
-        k.worldY = samp.y + samp.ry * k.lateral + samp.uy * k.jumpY;
-        k.worldZ = samp.z + samp.rz * k.lateral + samp.uz * k.jumpY;
+        k.worldX = samp.x + samp.rx * k.lateral + (k.surfaceType === 'track' ? samp.ux * k.jumpY : 0);
+        k.worldY = k.surfaceGroundY + k.jumpY;
+        k.worldZ = samp.z + samp.rz * k.lateral + (k.surfaceType === 'track' ? samp.uz * k.jumpY : 0);
       });
 
       raceState.countdown = netRace.countdown;
@@ -1098,6 +1516,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
 
         const localKart = getPrimaryKart();
+        if (localKart.surfaceType !== prevOnlineSurface) {
+          spawnSurfaceEntryEffect(localKart, localKart.surfaceType);
+          prevOnlineSurface = localKart.surfaceType;
+        }
         if (localKart.airborne && !prevOnlineAirborne) {
           arcadeAudio.playJump();
         } else if (!localKart.airborne && prevOnlineAirborne) {
@@ -1137,18 +1559,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.playWallImpact(intensity);
           const lSamp = sampleTrackAtS(activeTrack, localKart.s);
           const sideDir = localKart.impactSide || 1;
-          for (let k = 0; k < 6; k++) {
-            spawnParticle(
-              localKart.worldX + lSamp.rx * sideDir * 0.9,
-              localKart.worldY + 0.45,
-              localKart.worldZ + lSamp.rz * sideDir * 0.9,
-              -lSamp.rx * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-              1.8 + Math.random() * 3.2,
-              -lSamp.rz * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-              k % 2 === 0 ? '#fbbf24' : '#ffffff',
-              0.28,
-            );
-          }
+          spawnImpactBurst(
+            localKart.worldX + lSamp.rx * sideDir * 0.9,
+            localKart.worldY + 0.45,
+            localKart.worldZ + lSamp.rz * sideDir * 0.9,
+            intensity,
+            '#fbbf24',
+          );
         }
         prevOnlineStaggerTimer = localKart.impactStaggerTimer;
       }
@@ -1186,6 +1603,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         activeTrack = resolveActiveTrack();
         rebuildTrackScene(activeTrack);
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        activeItemVisuals.clear();
+        itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
         resetCameraAnchors();
@@ -1220,12 +1640,16 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         lastPlayMode = mode;
         lastRunId = runIdRef.current;
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        activeItemVisuals.clear();
+        itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
         prevOnlineCountdownInt = 3;
         prevOnlineBoostTimer = 0;
         prevOnlineAirborne = false;
         prevOnlineItem = 'none';
+        prevOnlineSurface = 'track';
         prevOnlineLap = 1;
         resetCameraAnchors();
       }
@@ -1254,15 +1678,22 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         if (trackScene.waterMaterial) {
           const waterMap = trackScene.waterMaterial.map;
           if (waterMap) {
-            waterMap.offset.x = (waterMap.offset.x + dt * 0.08) % 1;
-            waterMap.offset.y = (waterMap.offset.y + dt * 0.05) % 1;
+            // River ribbon U follows the channel; keep only a tiny cross-channel drift on V.
+            waterMap.offset.x = (waterMap.offset.x + dt * 0.024) % 1;
+            waterMap.offset.y = (waterMap.offset.y + dt * 0.003) % 1;
           }
           const waterNormalMap = trackScene.waterMaterial.normalMap;
           if (waterNormalMap) {
-            waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.06) % 1;
-            waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.045) % 1;
+            waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.03) % 1;
+            waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.006) % 1;
           }
         }
+        if (trackScene.coastalWater) {
+          const waterShader = trackScene.coastalWater.material as THREE.ShaderMaterial;
+          const timeUniform = waterShader.uniforms.time;
+          if (timeUniform) timeUniform.value += dt * 0.22;
+        }
+        trackScene.updateWaterCaustics(animClock);
         if (trackScene.ferrisWheel) {
           trackScene.ferrisWheel.rotation.x += dt * 0.25;
         }
@@ -1287,7 +1718,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           if (
             inputSendTimer >= 0.05 ||
             inputRef.current.jumpPressed ||
-            inputRef.current.useItemPressed
+            inputRef.current.useItemPressed ||
+            inputRef.current.recoverPressed
           ) {
             inputSendTimer = 0;
             onSendOnlineInputRef.current(
@@ -1297,6 +1729,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             );
             inputRef.current.useItemPressed = false;
             inputRef.current.jumpPressed = false;
+            inputRef.current.recoverPressed = false;
           }
         } else if (currentPhase === 'paused') {
           inputSendTimer += dt;
@@ -1319,6 +1752,12 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         syncOnlineRaceState(dt, currentPhase);
       } else if (currentPhase === 'title') {
         stepRaceSimulation(raceState, inputRef.current, currentSettings, dt, true);
+      } else if (currentPhase === 'playing' && freeCameraModeRef.current) {
+        // Freeze local race simulation while the player inspects the scenery.
+        inputRef.current.useItemPressed = false;
+        inputRef.current.jumpPressed = false;
+        input2Ref.current.useItemPressed = false;
+        input2Ref.current.jumpPressed = false;
       } else if (currentPhase === 'playing') {
         const simInput =
           mode === 'local'
@@ -1347,16 +1786,19 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.playLand();
           const p = getPrimaryKart();
           if (p) {
-            for (let k = 0; k < 8; k++) {
+            const landingStrength = events.playerLandingImpact;
+            const landingParticles = 6 + Math.round(landingStrength * 10);
+            for (let k = 0; k < landingParticles; k++) {
+              const spread = 1.2 + landingStrength * 0.9;
               spawnParticle(
-                p.worldX + (Math.random() - 0.5) * 1.6,
-                p.worldY + 0.25,
-                p.worldZ + (Math.random() - 0.5) * 1.6,
-                (Math.random() - 0.5) * 6,
-                2 + Math.random() * 2.5,
-                (Math.random() - 0.5) * 6,
-                '#fbbf24',
-                0.35,
+                p.worldX + (Math.random() - 0.5) * spread,
+                p.worldY + 0.22,
+                p.worldZ + (Math.random() - 0.5) * spread,
+                (Math.random() - 0.5) * (4 + landingStrength * 4),
+                1.4 + Math.random() * (1.4 + landingStrength * 2),
+                (Math.random() - 0.5) * (4 + landingStrength * 4),
+                landingStrength > 0.65 ? '#fbbf24' : '#cbd5e1',
+                0.28 + landingStrength * 0.18,
               );
             }
           }
@@ -1373,22 +1815,21 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         if (events.weatherChanged !== null) {
           arcadeAudio.playWeatherChange(events.weatherChanged === 'rain');
         }
+        if (events.playerSurfaceChanged) {
+          const kart = getPrimaryKart();
+          spawnSurfaceEntryEffect(kart, events.playerSurfaceChanged);
+        }
         if (events.playerHitHazard) {
           arcadeAudio.playHazardBump();
           const p = getPrimaryKart();
           if (p) {
-            for (let k = 0; k < 10; k++) {
-              spawnParticle(
-                p.worldX,
-                p.worldY + 0.6,
-                p.worldZ,
-                (Math.random() - 0.5) * 8,
-                2.5 + Math.random() * 3.5,
-                (Math.random() - 0.5) * 8,
-                '#fb7185',
-                0.35,
-              );
-            }
+            spawnImpactBurst(
+              p.worldX,
+              p.worldY + 0.6,
+              p.worldZ,
+              p.impactIntensity,
+              '#fb7185',
+            );
           }
         }
         if (events.playerHitWall > 0) {
@@ -1397,19 +1838,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           if (p) {
             const pSamp = sampleTrackAtS(activeTrack, p.s);
             const sideDir = p.impactSide || 1;
-            const sparkCount = Math.max(4, Math.round(6 + events.playerHitWall * 8));
-            for (let k = 0; k < sparkCount; k++) {
-              spawnParticle(
-                p.worldX + pSamp.rx * sideDir * 0.9,
-                p.worldY + 0.45,
-                p.worldZ + pSamp.rz * sideDir * 0.9,
-                -pSamp.rx * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-                1.8 + Math.random() * 3.5,
-                -pSamp.rz * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-                k % 2 === 0 ? '#fbbf24' : '#ffffff',
-                0.28,
-              );
-            }
+            spawnImpactBurst(
+              p.worldX + pSamp.rx * sideDir * 0.9,
+              p.worldY + 0.45,
+              p.worldZ + pSamp.rz * sideDir * 0.9,
+              events.playerHitWall,
+              '#fbbf24',
+            );
           }
         }
         if (raceState.finished && !finishReported) {
@@ -1420,6 +1855,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       } else if (currentPhase === 'gameover') {
         stepRaceSimulation(raceState, inputRef.current, currentSettings, dt, true);
+      }
+
+      if (currentPhase === 'playing') {
+        updateItemVisualEffects();
       }
 
       applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
@@ -1436,6 +1875,87 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
 
       syncKartTransforms(true);
+
+      // Continuous surface feedback: twin spray from water, small sand plumes,
+      // and light grass dust. Cooldowns are per kart and reuse the particle pool.
+      for (const kart of raceState.karts) {
+        const cooldown = Math.max(0, (surfaceTrailCooldowns.get(kart.id) ?? 0) - dt);
+        const canEmitSurfaceTrail =
+          currentPhase === 'playing' &&
+          !kart.finished &&
+          !kart.airborne &&
+          kart.surfaceType !== 'track' &&
+          Math.abs(kart.speed) > 5 &&
+          cooldown <= 0;
+
+        if (!canEmitSurfaceTrail) {
+          surfaceTrailCooldowns.set(kart.id, cooldown);
+          continue;
+        }
+
+        const sample = sampleTrackAtS(activeTrack, kart.s);
+        const sideX = sample.rx;
+        const sideZ = sample.rz;
+        const interval = kart.surfaceType === 'water' ? 0.095 : kart.surfaceType === 'sand' ? 0.16 : 0.22;
+        surfaceTrailCooldowns.set(kart.id, interval);
+
+        const sprayColor =
+          kart.surfaceType === 'water' ? '#7dd3fc' :
+          kart.surfaceType === 'sand' ? '#d6b47c' : '#86efac';
+        const puffY = kart.surfaceType === 'water'
+          ? Math.max(kart.worldY + 0.25, 0.19)
+          : kart.worldY + 0.12;
+        const count = kart.surfaceType === 'water' ? 2 : 1;
+
+        for (let puff = 0; puff < count; puff++) {
+          const side = puff === 0 ? -1 : 1;
+          const speed = kart.surfaceType === 'water' ? 2.4 + Math.random() * 2.6 : 0.7 + Math.random() * 1.5;
+          spawnParticle(
+            kart.worldX - sample.tx * 0.75 + sideX * side * 0.62,
+            puffY,
+            kart.worldZ - sample.tz * 0.75 + sideZ * side * 0.62,
+            -sample.tx * speed * 0.35 + sideX * side * speed * 0.5,
+            kart.surfaceType === 'water' ? 2.0 + Math.random() * 2.6 : 0.8 + Math.random() * 1.2,
+            -sample.tz * speed * 0.35 + sideZ * side * speed * 0.5,
+            sprayColor,
+            kart.surfaceType === 'water' ? 0.34 : 0.28,
+          );
+        }
+      }
+
+      // Short pooled streaks behind every boosting kart add speed feedback without
+      // creating scene objects or allocating geometry during the frame loop.
+      for (const kart of raceState.karts) {
+        const cooldown = Math.max(0, (boostTrailCooldowns.get(kart.id) ?? 0) - dt);
+        if (
+          currentPhase === 'playing' &&
+          !kart.finished &&
+          kart.boostTimer > 0.04 &&
+          Math.abs(kart.speed) > 8 &&
+          cooldown <= 0
+        ) {
+          boostTrailCooldowns.set(kart.id, 0.055);
+          const trackSample = sampleTrackAtS(activeTrack, kart.s);
+          const spread = (Math.random() - 0.5) * 0.62;
+          const trailX = kart.worldX - trackSample.tx * 1.25 + trackSample.rx * spread;
+          const trailY = kart.worldY - trackSample.ty * 1.25 + 0.3 + Math.random() * 0.28;
+          const trailZ = kart.worldZ - trackSample.tz * 1.25 + trackSample.rz * spread;
+          const trailSpeed = 3.2 + Math.min(4.8, Math.abs(kart.speed) * 0.13);
+          spawnParticle(
+            trailX,
+            trailY,
+            trailZ,
+            -trackSample.tx * trailSpeed + trackSample.rx * (Math.random() - 0.5) * 1.8,
+            0.7 + Math.random() * 1.5,
+            -trackSample.tz * trailSpeed + trackSample.rz * (Math.random() - 0.5) * 1.8,
+            kart.starTimer > 0 ? '#facc15' : kart.isPlayer ? '#38bdf8' : '#fb923c',
+            0.2 + Math.random() * 0.08,
+            true,
+          );
+        } else {
+          boostTrailCooldowns.set(kart.id, cooldown);
+        }
+      }
 
       // Update 3D Rain Streaks InstancedMesh around active camera look target(s)
       if (raceState.rainIntensity > 0.03) {
@@ -1565,7 +2085,54 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         _camCurrentLook.lerp(_camTargetLook, damp);
         camera.position.copy(_camCurrentPos);
         camera.lookAt(_camCurrentLook);
+      } else if (currentPhase === 'playing' && freeCameraModeRef.current) {
+        if (!freeCameraWasActive) {
+          freeCameraPosition.copy(camera.position);
+          camera.getWorldDirection(freeCameraForward);
+          freeCameraYaw = Math.atan2(freeCameraForward.x, -freeCameraForward.z);
+          freeCameraPitch = Math.asin(THREE.MathUtils.clamp(freeCameraForward.y, -1, 1));
+          freeCameraKeys.clear();
+          freeCameraWasActive = true;
+        }
+
+        const delta = Math.min(dt, 0.05);
+        const fastMultiplier =
+          freeCameraKeys.has('ShiftLeft') || freeCameraKeys.has('ShiftRight') ? 3.5 : 1;
+        const moveStep = 34 * fastMultiplier * delta;
+        const forwardInput =
+          Number(freeCameraKeys.has('KeyW') || freeCameraKeys.has('ArrowUp')) -
+          Number(freeCameraKeys.has('KeyS') || freeCameraKeys.has('ArrowDown'));
+        const rightInput =
+          Number(freeCameraKeys.has('KeyD') || freeCameraKeys.has('ArrowRight')) -
+          Number(freeCameraKeys.has('KeyA') || freeCameraKeys.has('ArrowLeft'));
+        const verticalInput =
+          Number(freeCameraKeys.has('KeyE')) - Number(freeCameraKeys.has('KeyQ'));
+        const horizontalLength = Math.hypot(forwardInput, rightInput) || 1;
+        const moveScale = moveStep / Math.max(1, horizontalLength);
+
+        const cosPitch = Math.cos(freeCameraPitch);
+        freeCameraForward.set(
+          Math.sin(freeCameraYaw) * cosPitch,
+          Math.sin(freeCameraPitch),
+          -Math.cos(freeCameraYaw) * cosPitch,
+        );
+        freeCameraRight.set(Math.cos(freeCameraYaw), 0, Math.sin(freeCameraYaw));
+        freeCameraPosition.addScaledVector(freeCameraForward, forwardInput * moveScale);
+        freeCameraPosition.addScaledVector(freeCameraRight, rightInput * moveScale);
+        freeCameraPosition.y += verticalInput * moveStep;
+
+        camera.position.copy(freeCameraPosition);
+        camera.up.set(0, 1, 0);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(freeCameraPitch, freeCameraYaw, 0, 'YXZ');
       } else {
+        if (freeCameraWasActive) {
+          camera.getWorldDirection(freeCameraForward);
+          _camCurrentPos.copy(camera.position);
+          _camCurrentLook.copy(camera.position).addScaledVector(freeCameraForward, 12);
+          freeCameraKeys.clear();
+          freeCameraWasActive = false;
+        }
         updateFollowCamera(
           camera,
           _camCurrentPos,
@@ -1592,6 +2159,31 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             dt,
           );
         }
+      }
+
+      // Keep terrain detail around both local split-screen cameras; visibility
+      // changes only when a sector crosses an LOD threshold.
+      trackScene?.updateTerrainLod(camera, shouldSplit ? camera2 : undefined);
+
+      if (bloomPass) {
+        // Use the strongest active human-player effect so split-screen P2 also
+        // gets the correct response without adding another post-processing pass.
+        let speedGlow = 0;
+        let boostGlow = 0;
+        let itemGlow = 0;
+        for (const kart of raceState.karts) {
+          if (!kart.isPlayer) continue;
+          speedGlow = Math.max(speedGlow, Math.min(1, Math.abs(kart.speed) / 45) * 0.1);
+          if (kart.boostTimer > 0) boostGlow = Math.max(boostGlow, 0.18);
+          const activeItem = activeItemVisuals.get(kart.id);
+          if (kart.starTimer > 0 || activeItem === 'star') {
+            itemGlow = Math.max(itemGlow, 0.16);
+          } else if (activeItem === 'triple_boost') {
+            itemGlow = Math.max(itemGlow, 0.08);
+          }
+        }
+        const targetBloom = Math.min(0.68, 0.24 + speedGlow + boostGlow + itemGlow);
+        bloomPass.strength = THREE.MathUtils.damp(bloomPass.strength, targetBloom, 5, dt);
       }
 
       if (composer) {
@@ -1648,6 +2240,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         const sample = sampleTrackAtS(activeTrack, kart.s);
         rig.root.position.set(kart.worldX, kart.worldY, kart.worldZ);
 
+        // Keep the soft contact shadow projected onto the road instead of
+        // letting it float with the chassis during jumps.
+        const jumpHeight = Math.max(0, kart.jumpY);
+        const shadowSpread = 1 + Math.min(0.65, jumpHeight * 0.16);
+        rig.contactShadow.position.y = 0.04 - jumpHeight;
+        rig.contactShadow.scale.set(shadowSpread, 1, shadowSpread);
+        const contactShadowMat = rig.contactShadow.material;
+        if (contactShadowMat instanceof THREE.MeshBasicMaterial) {
+          contactShadowMat.opacity = Math.max(0.12, 0.52 - jumpHeight * 0.09);
+        }
+
         _vX.set(-sample.rx, -sample.ry, -sample.rz);
         _vY.set(sample.ux, sample.uy, sample.uz);
         _vZ.set(sample.tx, sample.ty, sample.tz);
@@ -1686,6 +2289,36 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.allWheels.forEach((w) => {
           w.rotation.x = kart.wheelSpin;
         });
+        // Four independent wheel pivots add subtle surface chatter, airborne
+        // droop and collision travel without creating render-loop allocations.
+        for (let wheelIndex = 0; wheelIndex < rig.wheelPivots.length; wheelIndex++) {
+          const pivot = rig.wheelPivots[wheelIndex];
+          _wheelSuspensionInput.wheelIndex = wheelIndex;
+          _wheelSuspensionInput.wheelSpin = kart.wheelSpin;
+          _wheelSuspensionInput.speed = kart.speed;
+          _wheelSuspensionInput.surfaceType = kart.surfaceType;
+          _wheelSuspensionInput.airborne = kart.airborne;
+          _wheelSuspensionInput.jumpVy = kart.jumpVy;
+          _wheelSuspensionInput.impactIntensity = kart.impactIntensity;
+          _wheelSuspensionInput.impactStaggerTimer = kart.impactStaggerTimer;
+          const suspension = computeWheelSuspensionPose(
+            _wheelSuspensionInput,
+            _wheelSuspensionPose,
+          );
+          pivot.position.y = rig.wheelRestY[wheelIndex] + suspension.offsetY;
+          pivot.rotation.z = suspension.camber;
+        }
+
+        const kartInput =
+          kart.playerSlot === 0
+            ? inputRef.current
+            : kart.playerSlot === 1
+              ? input2Ref.current
+              : null;
+        const isBraking = kartInput?.brake ?? false;
+        const isAccelerating = kartInput
+          ? currentSettings.autoAccelerate ? !kartInput.brake : kartInput.throttle
+          : false;
 
         // Articulated Driver Arm, Shoulder, Gear-Shift & Impact Kinematics
         computeDriverArmPose(
@@ -1696,6 +2329,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             wheelTiltX: 0.36,
             wheelRadius: 0.175,
             visualSteer: kart.visualSteer,
+            speed: kart.speed,
+            driftDir: kart.driftDir,
+            driftCharge: kart.driftCharge,
+            braking: isBraking,
+            accelerating: isAccelerating,
             gearShiftTimer: kart.gearShiftTimer,
             gearShiftDir: kart.gearShiftDir,
             hitSpinTimer: kart.hitSpinTimer,
@@ -1774,20 +2412,37 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.shifterKnobMat.emissiveIntensity =
           kart.gearShiftTimer > 0 ? 1.45 : kart.boostTimer > 0 ? 0.85 : 0.25;
 
-        rig.dashGlowMat.color.set(
-          kart.hitSlowTimer > 0 || kart.wallScrapeTimer > 0
-            ? '#fb7185'
-            : kart.boostTimer > 0
-            ? '#38bdf8'
-            : kart.driftDir !== 0
-            ? '#f97316'
-            : '#22c55e',
-        );
+        _kartLightingInput.speed = kart.speed;
+        _kartLightingInput.braking = isBraking;
+        _kartLightingInput.boostTimer = kart.boostTimer;
+        _kartLightingInput.gearShiftTimer = kart.gearShiftTimer;
+        _kartLightingInput.driftDir = kart.driftDir;
+        _kartLightingInput.driftCharge = kart.driftCharge;
+        _kartLightingInput.impactIntensity = kart.impactIntensity;
+        _kartLightingInput.impactStaggerTimer = kart.impactStaggerTimer;
+        _kartLightingInput.wallScrapeTimer = kart.wallScrapeTimer;
+        computeKartLightingFeedback(_kartLightingInput, _kartLightingFeedback);
 
-        const isBraking =
-          (kart.playerSlot === 0 && inputRef.current.brake) ||
-          (kart.playerSlot === 1 && input2Ref.current.brake);
-        rig.brakeMat.emissiveIntensity = isBraking ? 2.0 : 0.65;
+        const activeItemVisual = activeItemVisuals.get(kart.id);
+        const boostColor =
+          kart.starTimer > 0 || activeItemVisual === 'star'
+            ? '#facc15'
+            : activeItemVisual === 'triple_boost'
+              ? '#fb923c'
+              : '#38bdf8';
+        rig.dashGlowMat.color
+          .set(
+            kart.hitSlowTimer > 0 || kart.wallScrapeTimer > 0
+              ? '#fb7185'
+              : kart.boostTimer > 0
+                ? boostColor
+                : kart.driftDir !== 0
+                  ? '#f97316'
+                  : '#22c55e',
+          )
+          .multiplyScalar(_kartLightingFeedback.dashIntensity);
+
+        rig.brakeMat.emissiveIntensity = _kartLightingFeedback.brakeLightIntensity;
 
         if (kart.isPlayer && currentSettings.smartSteering) {
           rig.antennaTipMat.color.set(kart.smartAssistActive ? '#fde047' : '#38bdf8');
@@ -1798,12 +2453,29 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
 
         const boosting = kart.boostTimer > 0;
+        const starActive = kart.starTimer > 0;
+        const tripleBoostActive = boosting && activeItemVisual === 'triple_boost';
+        const flameColor = starActive
+          ? '#fde047'
+          : tripleBoostActive
+            ? '#fb923c'
+            : '#38bdf8';
+        const flameMaterial = rig.flameLeft.material;
+        if (flameMaterial instanceof THREE.MeshBasicMaterial) {
+          flameMaterial.color.set(flameColor);
+          flameMaterial.opacity = starActive ? 1 : tripleBoostActive ? 0.96 : 0.9;
+        }
         rig.flameLeft.visible = boosting;
         rig.flameRight.visible = boosting;
         if (boosting) {
-          const flicker = 0.85 + Math.sin(animClock * 40) * 0.25;
-          rig.flameLeft.scale.set(1, flicker, 1);
-          rig.flameRight.scale.set(1, flicker, 1);
+          const flicker = 0.88 + Math.sin(animClock * (starActive ? 32 : 40)) * 0.24;
+          const baseFlameLength = tripleBoostActive ? 1.2 : starActive ? 1.14 : 1;
+          const speedStretch =
+            THREE.MathUtils.clamp((Math.abs(kart.speed) - 24) / 36, 0, 1) * 0.28;
+          const shiftPulse = kart.gearShiftTimer > 0 ? 0.08 : 0;
+          const flameLength = baseFlameLength + speedStretch + shiftPulse;
+          rig.flameLeft.scale.set(1, flicker, flameLength);
+          rig.flameRight.scale.set(1, flicker, flameLength);
           if (spawnParticles && Math.random() < 0.6) {
             spawnParticle(
               kart.worldX - sample.tx * 1.4,
@@ -1833,6 +2505,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
               boostTimer: kart.boostTimer,
               wallScrapeTimer: kart.wallScrapeTimer,
               impactIntensity: kart.impactIntensity,
+              surfaceType: kart.surfaceType,
             },
             _tireProfile,
           );
@@ -1919,12 +2592,44 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           }
         }
 
-        rig.starHalo.visible = kart.starTimer > 0;
-        if (kart.starTimer > 0) {
+        rig.starHalo.visible = starActive || tripleBoostActive;
+        const auraMaterial = rig.starHalo.material;
+        if (starActive) {
           rig.starHalo.rotation.z = animClock * 4;
+          const pulse = 1.02 + Math.sin(animClock * 10) * 0.08;
+          rig.starHalo.scale.setScalar(pulse);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.setHSL((animClock * 0.32) % 1, 0.95, 0.62);
+            auraMaterial.opacity = 0.86;
+          }
           rig.paintMat.emissive.setHSL((animClock * 1.8) % 1, 0.9, 0.35);
+          rig.paintMat.emissiveIntensity = 0.72;
+        } else if (tripleBoostActive) {
+          rig.starHalo.rotation.z = -animClock * 2.8;
+          const pulse = 1.0 + Math.sin(animClock * 18) * 0.1;
+          rig.starHalo.scale.setScalar(pulse);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.set('#fb923c');
+            auraMaterial.opacity = 0.76;
+          }
+          rig.paintMat.emissive.set('#c2410c');
+          rig.paintMat.emissiveIntensity = 0.5;
         } else {
-          rig.paintMat.emissive.setHex(0x000000);
+          rig.starHalo.scale.setScalar(1);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.set('#fde047');
+            auraMaterial.opacity = 0.88;
+          }
+          if (_kartLightingFeedback.impactGlowIntensity > 0.025) {
+            rig.paintMat.emissive.set('#fb7185');
+            rig.paintMat.emissiveIntensity = _kartLightingFeedback.impactGlowIntensity;
+          } else if (_kartLightingFeedback.driftGlowIntensity > 0.025) {
+            rig.paintMat.emissive.set('#f97316');
+            rig.paintMat.emissiveIntensity = _kartLightingFeedback.driftGlowIntensity;
+          } else {
+            rig.paintMat.emissive.setHex(0x000000);
+            rig.paintMat.emissiveIntensity = 0;
+          }
         }
       });
     }
@@ -1946,6 +2651,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       resizeObs.disconnect();
       arcadeAudio.stopEngine();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      window.removeEventListener('keydown', onFreeCameraKeyDown);
+      window.removeEventListener('keyup', onFreeCameraKeyUp);
+      renderer.domElement.removeEventListener('pointerdown', onFreeCameraPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onFreeCameraPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onFreeCameraPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onFreeCameraPointerUp);
+      renderer.domElement.removeEventListener('wheel', onFreeCameraWheel);
+      renderer.domElement.removeEventListener('contextmenu', onFreeCameraContextMenu);
+      window.removeEventListener('blur', onFreeCameraBlur);
+      document.removeEventListener('visibilitychange', onFreeCameraBlur);
+      freeCameraKeys.clear();
       if (trackScene) trackScene.dispose();
       if (disposeKartBase) disposeKartBase();
       rainGeo.dispose();

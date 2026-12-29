@@ -2,6 +2,7 @@ import type {
   CustomTrackBlueprint,
   InputState,
   ItemType,
+  KartSurfaceType,
   KartPreset,
   SpeedClass,
   WeatherCondition,
@@ -70,6 +71,9 @@ export interface NetKartState {
   item: ItemType;
   itemCharges: number;
   boostCount: number;
+  surfaceType: KartSurfaceType;
+  waterDepth: number;
+  surfaceGroundY: number;
 }
 
 export interface OnlineRaceSnapshot {
@@ -131,6 +135,11 @@ export type ClientWsMessage =
       preset: KartPreset;
     }
   | {
+      type: 'room:resume';
+      code: string;
+      resumeToken: string;
+    }
+  | {
       type: 'room:update_settings';
       trackId?: string;
       customBlueprint?: CustomTrackBlueprint | null;
@@ -163,6 +172,7 @@ export type ServerWsMessage =
       room: OnlineRoomStatePayload;
       yourClientId: string;
       yourSlot: number;
+      resumeToken: string;
     }
   | { type: 'room:state'; room: OnlineRoomStatePayload }
   | { type: 'room:left' }

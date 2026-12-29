@@ -31,6 +31,8 @@ import {
   WeatherMode,
 } from './game/types';
 
+const DEFAULT_TRACK = TRACKS[0];
+
 const ACCESSIBILITY_STORAGE_KEY = 'turbopista_accessibility_v1';
 const PRESETS_STORAGE_KEY = 'turbopista_presets_v1';
 const CUSTOM_TRACK_LEGACY_KEY = 'turbopista_custom_track_v1';
@@ -67,7 +69,8 @@ function isValidBlueprint(bp: unknown): bp is CustomTrackBlueprint {
       typeof bp === 'object' &&
       typeof (bp as CustomTrackBlueprint).id === 'string' &&
       Array.isArray((bp as CustomTrackBlueprint).points) &&
-      (bp as CustomTrackBlueprint).points.length >= 6,
+      (bp as CustomTrackBlueprint).points.length >= 6 &&
+      (bp as CustomTrackBlueprint).points.length <= 20,
   );
 }
 
@@ -135,6 +138,8 @@ const INITIAL_HUD: HudSnapshot = {
   weatherMode: 'dynamic',
   weather: 'sunny',
   gripFactor: 1,
+  surfaceType: 'track',
+  canRecover: false,
   standings: [],
   minimapKarts: [],
 };
@@ -154,8 +159,8 @@ export default function App() {
   const [phase, setPhase] = useState<GamePhase>(
     urlParams.autostart && !urlParams.roomCode ? 'playing' : 'title',
   );
-  const [selectedTrackId, setSelectedTrackId] = useState<string>(TRACKS[0].id);
-  const [selectedWeather, setSelectedWeather] = useState<WeatherMode>(TRACKS[0].defaultWeather);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(DEFAULT_TRACK.id);
+  const [selectedWeather, setSelectedWeather] = useState<WeatherMode>(DEFAULT_TRACK.defaultWeather);
   const [selectedPresetIndex, setSelectedPresetIndex] = useState<number>(0);
   const [player2PresetIndex, setPlayer2PresetIndex] = useState<number>(1);
   const [kartPresets, setKartPresets] = useState<KartPreset[]>(loadKartPresets);
@@ -170,6 +175,7 @@ export default function App() {
   const [raceRunId, setRaceRunId] = useState<number>(1);
   const [accessibility, setAccessibility] = useState<AccessibilitySettings>(loadAccessibility);
   const [muted, setMuted] = useState<boolean>(false);
+  const [freeCameraMode, setFreeCameraMode] = useState<boolean>(false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
 
   // Online multiplayer state
@@ -237,6 +243,7 @@ export default function App() {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   });
 
   const input2Ref = useRef<InputState>({
@@ -246,6 +253,7 @@ export default function App() {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   });
 
   const keysHeldRef = useRef<Set<string>>(new Set());
@@ -267,12 +275,14 @@ export default function App() {
     inputRef.current.drift = false;
     inputRef.current.useItemPressed = false;
     inputRef.current.jumpPressed = false;
+    inputRef.current.recoverPressed = false;
     input2Ref.current.steer = 0;
     input2Ref.current.throttle = false;
     input2Ref.current.brake = false;
     input2Ref.current.drift = false;
     input2Ref.current.useItemPressed = false;
     input2Ref.current.jumpPressed = false;
+    input2Ref.current.recoverPressed = false;
   }, []);
 
   // Online WebSocket lifecycle
@@ -283,6 +293,8 @@ export default function App() {
         if (connected && pendingRoomJoinRef.current) {
           const code = pendingRoomJoinRef.current;
           pendingRoomJoinRef.current = null;
+          // A saved session takes priority over a fresh deep-link join.
+          if (onlineClient.hasResumeSessionFor(code)) return;
           const preset = kartPresets[selectedPresetIndex] ?? kartPresets[0];
           onlineClient.joinRoom({
             code,
@@ -587,7 +599,9 @@ export default function App() {
       biome: 'random',
       weather: 'random',
       chaosLevel: 'random',
-      lengthPreset: (['short', 'medium', 'long'] as const)[Math.floor(Math.random() * 3)],
+      landscapeStyle: 'random',
+      routeStyle: 'random',
+      lengthPreset: (['short', 'medium', 'long', 'epic'] as const)[Math.floor(Math.random() * 4)],
       authorName: author,
     });
     handleSaveCustomTrack(generated);
@@ -711,6 +725,7 @@ export default function App() {
   }, [clearInputs]);
 
   const restartRace = useCallback(() => {
+    setFreeCameraMode(false);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -730,6 +745,7 @@ export default function App() {
   }, [clearInputs, playMode, isOnlineHost]);
 
   const pauseRace = useCallback(() => {
+    setFreeCameraMode(false);
     clearInputs();
     arcadeAudio.stopEngine();
     document.body.dataset.state = 'paused';
@@ -737,6 +753,7 @@ export default function App() {
   }, [clearInputs]);
 
   const resumeRace = useCallback(() => {
+    setFreeCameraMode(false);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -746,6 +763,7 @@ export default function App() {
   }, [clearInputs]);
 
   const backToTitle = useCallback(() => {
+    setFreeCameraMode(false);
     clearInputs();
     arcadeAudio.stopEngine();
     if (playMode === 'online' && onlineRoomRef.current) {
@@ -766,6 +784,11 @@ export default function App() {
     });
   }, []);
 
+  const toggleFreeCameraMode = useCallback(() => {
+    clearInputs();
+    setFreeCameraMode((prev) => !prev);
+  }, [clearInputs]);
+
   const toggleCameraMode = useCallback(() => {
     setAccessibility((prev) => {
       const next: AccessibilitySettings = {
@@ -783,6 +806,7 @@ export default function App() {
 
   const handleFinishRace = useCallback(
     (finalSnapshot: HudSnapshot) => {
+      setFreeCameraMode(false);
       clearInputs();
       setHud(finalSnapshot);
       document.body.dataset.state = 'gameover';
@@ -791,33 +815,68 @@ export default function App() {
     [clearInputs],
   );
 
-  // Sync keyboard held keys to inputRef / input2Ref
+  // Keyboard + standard Gamepad API input. Gamepads are polled because browsers
+  // do not emit reliable change events for analog axes and trigger buttons.
   useEffect(() => {
+    const previousButtons: boolean[][] = [[], []];
+    const readGamepad = (index: number): Gamepad | null => {
+      if (typeof navigator.getGamepads !== 'function') return null;
+      return navigator.getGamepads()[index] ?? null;
+    };
+    const axisValue = (value: number | undefined) => {
+      const raw = Number.isFinite(value) ? value ?? 0 : 0;
+      const deadzone = 0.16;
+      if (Math.abs(raw) <= deadzone) return 0;
+      return Math.sign(raw) * ((Math.abs(raw) - deadzone) / (1 - deadzone));
+    };
+    const buttonDown = (pad: Gamepad, index: number) =>
+      Boolean(pad.buttons[index]?.pressed || (pad.buttons[index]?.value ?? 0) > 0.55);
+
     const syncKeysToInput = () => {
       const held = keysHeldRef.current;
-      if (playMode === 'local') {
-        // P1: WASD + LeftShift + E (jump) + Space (item)
-        const p1Left = held.has('KeyA');
-        const p1Right = held.has('KeyD');
-        inputRef.current.steer = (p1Right ? 1 : 0) - (p1Left ? 1 : 0);
-        inputRef.current.throttle = held.has('KeyW');
-        inputRef.current.brake = held.has('KeyS');
-        inputRef.current.drift = held.has('ShiftLeft');
+      const p1Pad = readGamepad(0);
+      const p2Pad = playMode === 'local' ? readGamepad(1) : null;
+      const p1Left = playMode === 'local' ? held.has('KeyA') : held.has('ArrowLeft') || held.has('KeyA');
+      const p1Right = playMode === 'local' ? held.has('KeyD') : held.has('ArrowRight') || held.has('KeyD');
+      const p1KeyboardSteer = (p1Right ? 1 : 0) - (p1Left ? 1 : 0);
+      inputRef.current.steer = p1Pad && Math.abs(axisValue(p1Pad.axes[0])) > 0
+        ? axisValue(p1Pad.axes[0]) : p1KeyboardSteer;
+      inputRef.current.throttle = held.has('KeyW') || (playMode !== 'local' && held.has('ArrowUp')) || Boolean(p1Pad && (buttonDown(p1Pad, 0) || (p1Pad.buttons[7]?.value ?? 0) > 0.2));
+      inputRef.current.brake = held.has('KeyS') || (playMode !== 'local' && held.has('ArrowDown')) || Boolean(p1Pad && (buttonDown(p1Pad, 1) || (p1Pad.buttons[6]?.value ?? 0) > 0.2));
+      inputRef.current.drift = held.has('ShiftLeft') || (playMode !== 'local' && held.has('ShiftRight')) || Boolean(p1Pad && buttonDown(p1Pad, 4));
 
-        // P2: Arrows + RightShift + K (jump) + L (item)
+      if (p1Pad) {
+        const item = buttonDown(p1Pad, 2);
+        const jump = buttonDown(p1Pad, 3);
+        if (item && !previousButtons[0][2]) inputRef.current.useItemPressed = true;
+        if (jump && !previousButtons[0][3]) inputRef.current.jumpPressed = true;
+        previousButtons[0][2] = item;
+        previousButtons[0][3] = jump;
+      } else {
+        previousButtons[0][2] = false;
+        previousButtons[0][3] = false;
+      }
+
+      if (playMode === 'local') {
         const p2Left = held.has('ArrowLeft');
         const p2Right = held.has('ArrowRight');
-        input2Ref.current.steer = (p2Right ? 1 : 0) - (p2Left ? 1 : 0);
-        input2Ref.current.throttle = held.has('ArrowUp');
-        input2Ref.current.brake = held.has('ArrowDown');
-        input2Ref.current.drift = held.has('ShiftRight');
-      } else {
-        const left = held.has('ArrowLeft') || held.has('KeyA');
-        const right = held.has('ArrowRight') || held.has('KeyD');
-        inputRef.current.steer = (right ? 1 : 0) - (left ? 1 : 0);
-        inputRef.current.throttle = held.has('ArrowUp') || held.has('KeyW');
-        inputRef.current.brake = held.has('ArrowDown') || held.has('KeyS');
-        inputRef.current.drift = held.has('ShiftLeft') || held.has('ShiftRight');
+        const p2KeyboardSteer = (p2Right ? 1 : 0) - (p2Left ? 1 : 0);
+        input2Ref.current.steer = p2Pad && Math.abs(axisValue(p2Pad.axes[0])) > 0
+          ? axisValue(p2Pad.axes[0]) : p2KeyboardSteer;
+        input2Ref.current.throttle = held.has('ArrowUp') || Boolean(p2Pad && (buttonDown(p2Pad, 0) || (p2Pad.buttons[7]?.value ?? 0) > 0.2));
+        input2Ref.current.brake = held.has('ArrowDown') || Boolean(p2Pad && (buttonDown(p2Pad, 1) || (p2Pad.buttons[6]?.value ?? 0) > 0.2));
+        input2Ref.current.drift = held.has('ShiftRight') || Boolean(p2Pad && buttonDown(p2Pad, 4));
+        if (p2Pad) {
+          const item = buttonDown(p2Pad, 2);
+          const jump = buttonDown(p2Pad, 3);
+          if (item && !previousButtons[1][2]) input2Ref.current.useItemPressed = true;
+          if (jump && !previousButtons[1][3]) input2Ref.current.jumpPressed = true;
+          previousButtons[1][2] = item;
+          previousButtons[1][3] = jump;
+        } else {
+          previousButtons[1][2] = false;
+          previousButtons[1][3] = false;
+        }
       }
     };
 
@@ -843,6 +902,26 @@ export default function App() {
           e.preventDefault();
           startRace();
         }
+        return;
+      }
+
+      if (freeCameraMode) {
+        if ((e.code === 'Escape' || e.code === 'KeyF') && !e.repeat) {
+          e.preventDefault();
+          setFreeCameraMode(false);
+          clearInputs();
+        } else if (
+          e.code.startsWith('Arrow') ||
+          ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(e.code)
+        ) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyF' && !e.repeat && phase === 'playing') {
+        e.preventDefault();
+        toggleFreeCameraMode();
         return;
       }
 
@@ -922,12 +1001,33 @@ export default function App() {
       clearInputs();
     };
 
+    let pollFrame = 0;
+    let active = true;
+    let hadConnectedGamepad = false;
+    const pollGamepads = () => {
+      if (!active) return;
+      const pads = typeof navigator.getGamepads === 'function'
+        ? navigator.getGamepads()
+        : [];
+      const hasConnectedGamepad = Array.from(pads).some((pad) => pad !== null);
+      // Do not overwrite touch steering every frame on devices without a gamepad.
+      // After a pad disconnects, sync once to release any stale analog/button state.
+      if (phase === 'playing' && (hasConnectedGamepad || hadConnectedGamepad)) {
+        syncKeysToInput();
+      }
+      hadConnectedGamepad = hasConnectedGamepad;
+      pollFrame = window.requestAnimationFrame(pollGamepads);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlurOrHidden);
     document.addEventListener('visibilitychange', onBlurOrHidden);
+    pollFrame = window.requestAnimationFrame(pollGamepads);
 
     return () => {
+      active = false;
+      window.cancelAnimationFrame(pollFrame);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlurOrHidden);
@@ -945,6 +1045,8 @@ export default function App() {
     restartRace,
     toggleMute,
     toggleCameraMode,
+    toggleFreeCameraMode,
+    freeCameraMode,
     clearInputs,
   ]);
 
@@ -963,6 +1065,7 @@ export default function App() {
         player2PresetIndex={player2PresetIndex}
         raceRunId={raceRunId}
         accessibility={accessibility}
+        freeCameraMode={freeCameraMode}
         inputRef={inputRef}
         input2Ref={input2Ref}
         onlineRoomRef={onlineRoomRef}
@@ -1043,12 +1146,14 @@ export default function App() {
           track={activeTrack}
           accessibility={accessibility}
           muted={muted}
+          freeCameraMode={freeCameraMode}
           inputRef={inputRef}
           input2Ref={input2Ref}
           onlineRoomCode={playMode === 'online' ? onlineRoom?.code ?? null : null}
           canRestart={playMode !== 'online' || isOnlineHost}
           onToggleMute={toggleMute}
           onToggleCamera={toggleCameraMode}
+          onToggleFreeCamera={toggleFreeCameraMode}
           onPause={pauseRace}
           onRestart={restartRace}
         />
