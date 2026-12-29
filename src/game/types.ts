@@ -222,6 +222,7 @@ export interface RaceState {
 
 export interface PlayerHudSummary {
   name: string;
+  surfaceType: KartSurfaceType;
   lap: number;
   rank: number;
   speedKmh: number;
@@ -262,6 +263,7 @@ export interface HudSnapshot {
   weatherMode: WeatherMode;
   weather: WeatherCondition;
   gripFactor: number;
+  surfaceType: KartSurfaceType;
   p2?: PlayerHudSummary;
   standings: Array<{
     id: string;
