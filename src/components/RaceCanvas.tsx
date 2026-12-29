@@ -1704,7 +1704,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           if (
             inputSendTimer >= 0.05 ||
             inputRef.current.jumpPressed ||
-            inputRef.current.useItemPressed
+            inputRef.current.useItemPressed ||
+            inputRef.current.recoverPressed
           ) {
             inputSendTimer = 0;
             onSendOnlineInputRef.current(
