@@ -166,6 +166,16 @@ export function canKartCrossTrackRail(
   return (crossedRight || crossedLeft) && jumpY >= TRACK_RAIL_CLEARANCE;
 }
 
+/**
+ * Keeps steering responsive at low speed while reducing twitchiness at racing
+ * speed. Smoothstep avoids a sudden handling change around the threshold.
+ */
+export function getSpeedSteeringMultiplier(speed: number): number {
+  const t = Math.max(0, Math.min(1, (Math.abs(speed) - 12) / 32));
+  const eased = t * t * (3 - 2 * t);
+  return 1 - eased * 0.2;
+}
+
 export function getSpeedParams(speedClass: SpeedClass): SpeedParams {
   switch (speedClass) {
     case '50cc':
@@ -672,7 +682,8 @@ export function stepRaceSimulation(
     const turnRate =
       (kart.driftDir !== 0 ? 2.45 : 1.95) *
       (0.82 + 0.18 * weatherPhys.gripFactor) *
-      surfaceResponse.handlingMultiplier;
+      surfaceResponse.handlingMultiplier *
+      getSpeedSteeringMultiplier(kart.speed);
     const speedFactor = Math.min(1, Math.abs(kart.speed) / 10);
     const effectiveTurn =
       kart.driftDir !== 0
