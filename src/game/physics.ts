@@ -20,6 +20,8 @@ import {
 } from './weather.ts';
 import {
   COASTAL_WATER_LEVEL,
+  getCoastalSeaFade,
+  getCoastalShorelineX,
   getRiverChannelTerrainHeight,
   getRiverSurfaceProfileAt,
   RIVER_WATER_LEVEL,
@@ -103,12 +105,17 @@ export function sampleKartSurface(
   const hasRiver = landscapeStyle === 'coastal-river-valley';
   const river = hasRiver ? getRiverSurfaceProfileAt(worldX, worldZ) : null;
   const isCoastal = !isNight && track.biome === 'coastal_day';
-  const inSea = isCoastal && worldX >= 100 && worldX <= 350 && Math.abs(worldZ) <= 290;
+  const inSea =
+    isCoastal &&
+    worldX >= getCoastalShorelineX(worldZ) &&
+    worldX <= 350 &&
+    Math.abs(worldZ) <= 290;
   const inRiver = !!river && river.distance <= river.waterHalfWidth + 1.4;
   const onRiverBank = !!river && river.distance <= river.bankHalfWidth + 3.5;
+  const shorelineDistance = worldX - getCoastalShorelineX(worldZ);
   const onBeach = isCoastal &&
     (landscapeStyle === 'coastal-river-valley' || landscapeStyle === 'coastal-cliffs') &&
-    worldX >= 76 && worldX <= 122;
+    shorelineDistance >= -38 && shorelineDistance < 0;
 
   let type: KartSurfaceType = 'grass';
   let depth = 0;
@@ -127,7 +134,7 @@ export function sampleKartSurface(
   };
   let groundY = sampleTrackAwareTerrainHeight(worldX, worldZ, terrainOptions);
   if (river) {
-    groundY = getRiverChannelTerrainHeight(groundY, worldX, river.distance, isNight);
+    groundY = getRiverChannelTerrainHeight(groundY, worldX, river.distance, isNight, worldZ);
   }
 
   if (type === 'water') {
