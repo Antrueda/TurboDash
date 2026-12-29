@@ -700,7 +700,7 @@ test('grass, sand and water apply progressively stronger driving penalties', () 
 test('Pista Naranja off-road sampling distinguishes river water, sandy banks and grass', () => {
   const track = TRACKS[0];
   const water = sampleKartSurface(track, -90, -45, track.halfWidth + 2);
-  const sand = sampleKartSurface(track, -90, 5, track.halfWidth + 2);
+  const sand = sampleKartSurface(track, -90, -14, track.halfWidth + 2);
   const grass = sampleKartSurface(track, -230, 210, track.halfWidth + 2);
 
   assert.equal(water.type, 'water');
