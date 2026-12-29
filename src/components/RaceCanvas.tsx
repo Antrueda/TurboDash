@@ -1360,9 +1360,19 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         k.gearShiftTimer = nk.gearShiftTimer ?? 0;
         k.gearShiftDir = nk.gearShiftDir ?? 1;
         k.impactSide = nk.impactSide ?? 0;
-        k.surfaceType = nk.surfaceType ?? 'track';
-        k.waterDepth = nk.waterDepth ?? 0;
-        k.surfaceGroundY = Number.isFinite(nk.surfaceGroundY) ? nk.surfaceGroundY : sampleTrackAtS(activeTrack, k.s).y;
+        const nextSurfaceType = nk.surfaceType ?? 'track';
+        const nextWaterDepth = nk.waterDepth ?? 0;
+        const nextSurfaceGroundY = Number.isFinite(nk.surfaceGroundY)
+          ? nk.surfaceGroundY
+          : sampleTrackAtS(activeTrack, k.s).y;
+        if (nextSurfaceType !== k.surfaceType) {
+          k.surfaceType = nextSurfaceType;
+          k.waterDepth = nextWaterDepth;
+          k.surfaceGroundY = nextSurfaceGroundY;
+        } else {
+          k.waterDepth += (nextWaterDepth - k.waterDepth) * blend;
+          k.surfaceGroundY += (nextSurfaceGroundY - k.surfaceGroundY) * blend;
+        }
         k.wheelSpin += k.speed * dt * 1.15;
 
         const samp = sampleTrackAtS(activeTrack, k.s);
