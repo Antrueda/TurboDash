@@ -303,6 +303,30 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     >
                       {track.subtitle}
                     </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-cyan-200">
+                        {track.biome === 'coastal_day' ? 'Costa' :
+                          track.biome === 'starry_night' ? 'Noche estelar' :
+                          track.biome === 'volcanic_dusk' ? 'Volcánico' :
+                          track.biome === 'alpine_snow' ? 'Alpino' : 'Tropical'}
+                      </span>
+                      <span className="rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                        {track.routeStyle === 'mountain' ? 'Montaña' :
+                          track.routeStyle === 'spiral' ? 'Espiral' :
+                          track.routeStyle === 'underground' ? 'Subterráneo' :
+                          track.routeStyle === 'hybrid' ? 'Híbrido' : 'Clásico'}
+                      </span>
+                      {(track.tunnels?.length ?? 0) > 0 && (
+                        <span className="rounded bg-violet-950/80 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">
+                          {track.tunnels?.length} túnel(es)
+                        </span>
+                      )}
+                      {(track.jumpGates?.length ?? 0) > 0 && (
+                        <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-[9px] font-bold text-rose-200">
+                          {track.jumpGates?.length} salto(s)
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
