@@ -1,3 +1,5 @@
+import type { KartSurfaceType } from './types';
+
 export interface TireParticleInput {
   speed: number;
   visualSteer: number;
@@ -10,6 +12,7 @@ export interface TireParticleInput {
   boostTimer: number;
   wallScrapeTimer: number;
   impactIntensity: number;
+  surfaceType?: KartSurfaceType;
 }
 
 export interface TireEmissionProfile {
@@ -71,19 +74,31 @@ export function computeTireEmissionProfile(
   const slipAngle = clamp(rawSlip, 0, 1);
   out.slipAngle = slipAngle;
 
-  const isWet = input.rainIntensity >= 0.35 || frictionClamped < 0.82;
+  const surfaceType = input.surfaceType ?? 'track';
+  const isTrack = surfaceType === 'track';
+  const isWater = surfaceType === 'water';
+  const isSand = surfaceType === 'sand';
+  const isGrass = surfaceType === 'grass';
+  const isWet = isWater || input.rainIntensity >= 0.35 || frictionClamped < 0.82;
   out.isWetSpray = isWet;
 
-  // Tire smoke activates when speed * slip exceeds surface breakaway threshold
-  const slipThreshold = isWet ? 0.22 : 0.32;
+  // Each surface leaves a distinct trail: spray on water, dust on loose ground,
+  // and denser rubber smoke on asphalt. Sparks are reserved for hard surfaces.
+  const slipThreshold = isWater ? 0.16 : isSand ? 0.2 : isGrass ? 0.24 : isWet ? 0.22 : 0.32;
   const slipExcess = clamp((slipAngle - slipThreshold) / (1 - slipThreshold), 0, 1);
-  const dryDensityBoost = isWet ? 0.78 : 0.85 + frictionClamped * 0.32;
+  const dryDensityBoost = isWater ? 0.9 : isSand ? 0.72 : isGrass ? 0.68 : isWet ? 0.78 : 0.85 + frictionClamped * 0.32;
   const boostMult = input.boostTimer > 0 ? 1.22 : 1.0;
 
   out.smokeIntensity = clamp(slipExcess * clamp(speedFactor, 0, 1) * dryDensityBoost * boostMult, 0, 1);
   out.smokeScale = 0.72 + out.smokeIntensity * 0.78 + (input.driftDir !== 0 ? 0.2 : 0);
 
-  if (isWet) {
+  if (isWater) {
+    out.smokeColor = '#7dd3fc';
+  } else if (isSand) {
+    out.smokeColor = '#d6b47c';
+  } else if (isGrass) {
+    out.smokeColor = '#86efac';
+  } else if (isWet) {
     out.smokeColor = slipExcess > 0.65 ? '#e2e8f0' : '#bae6fd';
   } else if (input.driftCharge >= 1.4) {
     out.smokeColor = '#e2e8f0';
@@ -93,19 +108,23 @@ export function computeTireEmissionProfile(
 
   // Sparks activate on active drift, extreme high-speed cornering on dry grip, or barrier scrapes
   const highSpeedDryGripLoad =
-    !isWet && slipAngle > 0.52 && speedFactor > 0.5
+    isTrack && !isWet && slipAngle > 0.52 && speedFactor > 0.5
       ? (slipAngle - 0.52) * 0.65 * frictionClamped
       : 0;
   const driftSparkLoad =
-    input.driftDir !== 0 ? 0.22 + clamp(input.driftCharge * 0.26, 0, 0.52) : 0;
+    isTrack && input.driftDir !== 0 ? 0.22 + clamp(input.driftCharge * 0.26, 0, 0.52) : 0;
   const scrapeSparkLoad =
     input.wallScrapeTimer > 0 ? Math.max(0.45, input.impactIntensity) : 0;
 
   // Rain dampens road sparks during normal turns (barrier scrapes & hard drifts still spark)
   const wetSparkDamp = isWet ? 0.55 : 1.0;
+  const surfaceSparkScale = isTrack ? 1 : isSand ? 0.18 : isGrass ? 0.1 : 0;
   const combinedSpark = Math.max(
     scrapeSparkLoad,
-    (driftSparkLoad + highSpeedDryGripLoad) * clamp(speedFactor, 0.2, 1.1) * wetSparkDamp,
+    (driftSparkLoad + highSpeedDryGripLoad) *
+      clamp(speedFactor, 0.2, 1.1) *
+      wetSparkDamp *
+      surfaceSparkScale,
   );
   out.sparkIntensity = clamp(combinedSpark, 0, 1);
 
