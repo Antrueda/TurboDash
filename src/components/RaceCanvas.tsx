@@ -794,6 +794,39 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         sunLight.intensity = 1.15 - rain * 0.42 - mist * 0.3;
         sceneFog.near = 150 - rain * 112 - mist * 140;
         sceneFog.far = 420 - rain * 225 - mist * 315;
+      } else if (track.biome === 'volcanic_dusk') {
+        _bgColor.set('#482432').lerp(_cNightSkyRain, rain * 0.38).lerp('#6e4550', mist * 0.5);
+        _fogColor.set('#935248').lerp('#493743', rain * 0.55).lerp('#b16d60', mist * 0.32);
+        _domeTint.set('#d17b55').lerp('#7c4b53', rain * 0.5).lerp('#d5a08d', mist * 0.45);
+        _hemiSky.set('#f0a078').lerp('#9a6570', Math.max(rain, mist));
+        _sunColor.set('#ff9a58').lerp('#b77963', Math.max(rain, mist));
+        hemiLight.groundColor.set('#3f3038');
+        hemiLight.intensity = 0.78 - rain * 0.18 + mist * 0.04;
+        sunLight.intensity = 1.42 - rain * 0.48 - mist * 0.34;
+        sceneFog.near = 112 - rain * 55 - mist * 65;
+        sceneFog.far = 330 - rain * 120 - mist * 145;
+      } else if (track.biome === 'alpine_snow') {
+        _bgColor.set('#b9d8e9').lerp('#829eaf', rain * 0.45).lerp('#dbeaf2', mist * 0.55);
+        _fogColor.set('#dbeaf2').lerp('#8ca7b7', rain * 0.5).lerp('#e9f3f8', mist * 0.35);
+        _domeTint.set('#e7f5fc').lerp('#9fb8c8', rain * 0.35).lerp('#ffffff', mist * 0.2);
+        _hemiSky.set('#dceefa').lerp('#94afc0', Math.max(rain, mist));
+        _sunColor.set('#e7f5ff').lerp('#aabfcb', Math.max(rain, mist));
+        hemiLight.groundColor.set('#647b8b');
+        hemiLight.intensity = 0.96 - rain * 0.18 + mist * 0.02;
+        sunLight.intensity = 1.68 - rain * 0.52 - mist * 0.34;
+        sceneFog.near = 118 - rain * 72 - mist * 88;
+        sceneFog.far = 365 - rain * 145 - mist * 175;
+      } else if (track.biome === 'tropical_dawn') {
+        _bgColor.set('#91d8c2').lerp('#557d83', rain * 0.42).lerp('#c3ead3', mist * 0.48);
+        _fogColor.set('#c3ead3').lerp('#648b8a', rain * 0.48).lerp('#d8f0df', mist * 0.32);
+        _domeTint.set('#b9efd6').lerp('#648b91', rain * 0.4).lerp('#e0f3d9', mist * 0.38);
+        _hemiSky.set('#b8e9d4').lerp('#739c97', Math.max(rain, mist));
+        _sunColor.set('#f8d99a').lerp('#9ab4ad', Math.max(rain, mist));
+        hemiLight.groundColor.set('#245c43');
+        hemiLight.intensity = 0.92 - rain * 0.22 + mist * 0.04;
+        sunLight.intensity = 1.62 - rain * 0.7 - mist * 0.45;
+        sceneFog.near = 120 - rain * 74 - mist * 95;
+        sceneFog.far = 360 - rain * 150 - mist * 185;
       } else {
         _bgColor.copy(_cDaySkySun).lerp(_cDaySkyRain, rain).lerp(_cDaySkyFog, mist);
         _fogColor.copy(_cDayFogSun).lerp(_cDayFogRain, rain).lerp(_cDayFogMist, mist);
@@ -847,13 +880,22 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       // Keep the shadow camera centred on the course origin for both biomes.
       const isNight = track.biome === 'starry_night';
       // Match the light source to the visible sun / moon placed by sceneBuilder.
-      sunLight.position.set(isNight ? 140 : -145, isNight ? 44 : 58, -175);
+      const dusk = track.biome === 'volcanic_dusk';
+      const snow = track.biome === 'alpine_snow';
+      sunLight.position.set(
+        isNight ? 140 : dusk ? -175 : snow ? -90 : -145,
+        isNight ? 44 : dusk ? 28 : snow ? 96 : 58,
+        isNight ? -175 : dusk ? -118 : snow ? -145 : -175,
+      );
       sunLight.target.position.set(0, 0, 0);
       sunLight.target.updateMatrixWorld();
       sunLight.shadow.needsUpdate = true;
       // Biome-specific equirect procedural sky; three converts it to PMREM automatically.
       scene.environment = getEnvironmentTexture(track.biome);
-      scene.environmentIntensity = track.biome === 'starry_night' ? 0.55 : 0.85;
+      scene.environmentIntensity =
+        track.biome === 'starry_night' ? 0.55 :
+        track.biome === 'alpine_snow' ? 0.96 :
+        track.biome === 'volcanic_dusk' ? 0.78 : 0.88;
     }
 
     rebuildTrackScene(activeTrack);
