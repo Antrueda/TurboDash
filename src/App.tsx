@@ -67,7 +67,8 @@ function isValidBlueprint(bp: unknown): bp is CustomTrackBlueprint {
       typeof bp === 'object' &&
       typeof (bp as CustomTrackBlueprint).id === 'string' &&
       Array.isArray((bp as CustomTrackBlueprint).points) &&
-      (bp as CustomTrackBlueprint).points.length >= 6,
+      (bp as CustomTrackBlueprint).points.length >= 6 &&
+      (bp as CustomTrackBlueprint).points.length <= 20,
   );
 }
 
