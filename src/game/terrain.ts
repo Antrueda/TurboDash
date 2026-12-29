@@ -66,7 +66,7 @@ export function samplePerimeterTerrainHeight(
   options: PerimeterTerrainOptions,
 ): number {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
-  if (!options.isNight && x > 102) return 0;
+  if (!options.isNight && getCoastalSeaFade(x, z) >= 0.999) return 0;
 
   const mapSize = Math.max(1, options.mapSize ?? DEFAULT_MAP_SIZE);
   const protectedRadius = Math.max(0, options.protectedRadius);
@@ -182,8 +182,6 @@ interface TerrainLandscapeProfile {
   trackClearance: number;
   trackBlendDistance: number;
   isCoastal: boolean;
-  shoreStart: number;
-  shoreEnd: number;
   cliffAmplitude: number;
   craterDepth: number;
 }
@@ -193,37 +191,37 @@ const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile>
     seed: 211, baseHeight: 0.8, broadAmplitude: 3.2, middleAmplitude: 1.4,
     detailAmplitude: 0.45, ridgeAmplitude: 0.55, trackClearance: 0.8,
     trackBlendDistance: 18, isCoastal: true,
-    shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
+    cliffAmplitude: 0, craterDepth: 0,
   },
   'coastal-cliffs': {
     seed: 307, baseHeight: 1.2, broadAmplitude: 6.4, middleAmplitude: 3.1,
     detailAmplitude: 0.65, ridgeAmplitude: 2.8, trackClearance: 0.9,
     trackBlendDistance: 22, isCoastal: true,
-    shoreStart: 88, shoreEnd: 106, cliffAmplitude: 4.8, craterDepth: 0,
+    cliffAmplitude: 4.8, craterDepth: 0,
   },
   'green-meadow': {
     seed: 401, baseHeight: 1.15, broadAmplitude: 3.9, middleAmplitude: 1.65,
     detailAmplitude: 0.55, ridgeAmplitude: 0.7, trackClearance: 0.7,
     trackBlendDistance: 18, isCoastal: true,
-    shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
+    cliffAmplitude: 0, craterDepth: 0,
   },
   'starry-highlands': {
     seed: 503, baseHeight: 2.1, broadAmplitude: 7.4, middleAmplitude: 4.0,
     detailAmplitude: 0.7, ridgeAmplitude: 4.1, trackClearance: 0.9,
     trackBlendDistance: 22, isCoastal: false,
-    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
+    cliffAmplitude: 0, craterDepth: 0,
   },
   'crater-ridges': {
     seed: 601, baseHeight: 1.1, broadAmplitude: 5.4, middleAmplitude: 4.4,
     detailAmplitude: 0.7, ridgeAmplitude: 4.7, trackClearance: 0.9,
     trackBlendDistance: 20, isCoastal: false,
-    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 3.5,
+    cliffAmplitude: 0, craterDepth: 3.5,
   },
   'misty-highlands': {
     seed: 701, baseHeight: 2.4, broadAmplitude: 8.2, middleAmplitude: 4.2,
     detailAmplitude: 0.65, ridgeAmplitude: 5.0, trackClearance: 0.9,
     trackBlendDistance: 22, isCoastal: false,
-    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
+    cliffAmplitude: 0, craterDepth: 0,
   },
 };
 
@@ -254,7 +252,7 @@ function sampleBaseLandscapeNoise(
     (ridge - 0.35) * profile.ridgeAmplitude;
 
   if (profile.cliffAmplitude > 0) {
-    const cliffBand = Math.exp(-Math.pow((x - (profile.shoreStart - 13)) / 17, 2));
+    const cliffBand = Math.exp(-Math.pow((x - (getCoastalShorelineX(z) - 13)) / 17, 2));
     const cliffNoise = 0.55 + middle * 0.9 + ridge * 0.45;
     height += cliffBand * profile.cliffAmplitude * cliffNoise;
   }
