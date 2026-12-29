@@ -126,24 +126,25 @@ export function samplePerimeterTerrainHeight(
  * closest to the playable area.
  */
 export function getTerrainLodSegments(
-  minSectorRadius: number,
-  maxSectorRadius: number,
+  sectorCenterRadius: number,
+  sectorMaxRadius: number,
   protectedRadius: number,
-  blendDistance = DEFAULT_BLEND_DISTANCE,
   lowQuality = false,
 ): number {
-  const bandStart = Math.max(0, protectedRadius);
-  const bandEnd = bandStart + Math.max(1, blendDistance);
-  const distanceFromBand = Math.max(
-    bandStart - maxSectorRadius,
-    minSectorRadius - bandEnd,
-    0,
-  );
+  const safeRadius = Math.max(0, protectedRadius);
+  const entirelyFlat = sectorMaxRadius <= safeRadius;
+  const distanceOutsideTrack = Math.max(0, sectorCenterRadius - safeRadius);
 
-  const fullQualitySegments =
-    distanceFromBand <= 28 ? 24 :
-    distanceFromBand <= 120 ? 12 :
-    6;
+  // Fully protected sectors are flat and can stay coarse. The transition
+  // zone and the first visible hills receive the highest density; the far
+  // horizon uses progressively fewer vertices.
+  const fullQualitySegments = entirelyFlat
+    ? 6
+    : distanceOutsideTrack <= 70
+      ? 24
+      : distanceOutsideTrack <= 150
+        ? 12
+        : 6;
 
   return lowQuality
     ? Math.max(4, Math.floor(fullQualitySegments / 2))
