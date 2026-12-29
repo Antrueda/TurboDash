@@ -5,6 +5,7 @@ import {
   getDistanceToRiverPath,
   getCoastalSeaFade,
   getCoastalShorelineX,
+  buildCoastalBeachGeometry,
   buildCoastalSeaGeometry,
   getRiverChannelInfluence,
   getRiverChannelTerrainHeight,
@@ -127,5 +128,31 @@ test('coastline curves around the bay and the sea mesh starts at that shared sho
   const positions = sea.attributes.position;
   assert.ok(Math.abs(positions.getX(0) + 225 - getCoastalShorelineX(-290)) < 0.01);
   assert.ok(Math.abs(positions.getX(8) + 225 - 350) < 0.01);
+
+  // Every sea vertex must remain on the ocean side of the curved shoreline.
+  for (let i = 0; i < positions.count; i++) {
+    const worldX = positions.getX(i) + 225;
+    const worldZ = -positions.getY(i);
+    assert.ok(
+      worldX >= getCoastalShorelineX(worldZ) - 0.02,
+      `Sea mesh crossed onto land at x=${worldX}, z=${worldZ}`,
+    );
+  }
   sea.dispose();
+
+  const beach = buildCoastalBeachGeometry((x, z) => x * 0.002 + z * 0.001, 40, 4, 12);
+  const beachPositions = beach.attributes.position;
+  const beachColumns = 5;
+  for (let row = 0; row <= 12; row++) {
+    const z = -290 + (row / 12) * 580;
+    const first = row * beachColumns;
+    const last = first + beachColumns - 1;
+    assert.ok(
+      Math.abs(beachPositions.getX(first) - (getCoastalShorelineX(z) - 40)) < 0.02,
+    );
+    assert.ok(Math.abs(beachPositions.getX(last) - getCoastalShorelineX(z)) < 0.02);
+    assert.ok(beachPositions.getY(last) >= 0.035);
+  }
+  assert.ok(beach.index && beach.attributes.position.count === 13 * 5);
+  beach.dispose();
 });
