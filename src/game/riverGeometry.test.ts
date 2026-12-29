@@ -156,5 +156,6 @@ test('coastline curves around the bay and the sea mesh starts at that shared sho
     assert.ok(Math.abs(beachPositions.getY(last) - expectedBeachHeight) < 0.001);
   }
   assert.ok(beach.index && beach.attributes.position.count === 13 * 5);
+  assert.ok(beach.attributes.normal.getY(0) > 0.9, 'The beach surface should face upward');
   beach.dispose();
 });
