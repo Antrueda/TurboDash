@@ -47,6 +47,66 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+const COASTLINE_CONTROL_POINTS: readonly RiverPathPoint[] = [
+  { x: 116, z: -290 },
+  { x: 128, z: -220 },
+  { x: 116, z: -150 },
+  { x: 99, z: -80 },
+  { x: 98, z: 0 },
+  { x: 116, z: 80 },
+  { x: 136, z: 150 },
+  { x: 124, z: 220 },
+  { x: 110, z: 290 },
+];
+
+export function getCoastalShorelineX(worldZ: number): number {
+  const points = COASTLINE_CONTROL_POINTS;
+  const z = Math.max(points[0].z, Math.min(points[points.length - 1].z, worldZ));
+  let index = 0;
+  while (index < points.length - 2 && z > points[index + 1].z) index += 1;
+
+  const p0 = points[Math.max(0, index - 1)];
+  const p1 = points[index];
+  const p2 = points[index + 1];
+  const p3 = points[Math.min(points.length - 1, index + 2)];
+  const t = (z - p1.z) / Math.max(1e-6, p2.z - p1.z);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2 * p1.x +
+    (-p0.x + p2.x) * t +
+    (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+    (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
+  );
+}
+
+/** Smooth terrain flattening from coast-side land into the sea plane. */
+export function getCoastalSeaFade(worldX: number, worldZ: number): number {
+  const shorelineX = getCoastalShorelineX(worldZ);
+  return smoothstep(shorelineX - 20, shorelineX, worldX);
+}
+
+/** A tessellated ocean sheet with a meandering shoreline instead of a rectangle. */
+export function buildCoastalSeaGeometry(
+  segmentsX = 64,
+  segmentsZ = 96,
+): THREE.BufferGeometry {
+  const geometry = new THREE.PlaneGeometry(250, 580, segmentsX, segmentsZ);
+  const positions = geometry.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    const localX = positions.getX(i);
+    const worldZ = -positions.getY(i);
+    const across = clamp01((localX + 125) / 250);
+    const shorelineOffset = getCoastalShorelineX(worldZ) - 100;
+    const shoreWeight = (1 - across) * (1 - across);
+    positions.setX(i, localX + shorelineOffset * shoreWeight);
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 export function getRiverChannelInfluence(
   distance: number,
   waterHalfWidth = RIVER_WATER_HALF_WIDTH,
@@ -65,10 +125,12 @@ export function getRiverChannelTerrainHeight(
   worldX: number,
   distance: number,
   isNight = false,
+  worldZ = 0,
 ): number {
+  const shoreX = getCoastalShorelineX(worldZ);
   const coastFade = isNight
     ? 1 - smoothstep(185, 225, worldX)
-    : 1 - smoothstep(88, 118, worldX);
+    : 1 - smoothstep(shoreX, shoreX + 70, worldX);
   const influence = getRiverChannelInfluence(distance) * coastFade;
   return THREE.MathUtils.lerp(baseHeight, RIVER_BED_TARGET_Y, influence);
 }
@@ -151,10 +213,10 @@ export function getRiverMouthOpacity(progress: number, isNight = false): number 
   return 1 - smoothstep(isNight ? 0.9 : 0.78, 1, progress);
 }
 
-export function getRiverCoastFade(worldX: number, isNight = false): number {
-  return isNight
-    ? 1 - smoothstep(185, 225, worldX)
-    : 1 - smoothstep(92, 132, worldX);
+export function getRiverCoastFade(worldX: number, isNight = false, worldZ = 0): number {
+  if (isNight) return 1 - smoothstep(185, 225, worldX);
+  const shoreX = getCoastalShorelineX(worldZ);
+  return 1 - smoothstep(shoreX, shoreX + 42, worldX);
 }
 
 export function getRiverWidthScale(progress: number): number {
@@ -209,12 +271,12 @@ export function buildRiverBedGeometry(
       const z = point.z + sideZ * offset;
       const distance = Math.abs(offset);
       const baseY = baseHeightAt(x, z);
-      const channelY = getRiverChannelTerrainHeight(baseY, x, distance, isNight);
+      const channelY = getRiverChannelTerrainHeight(baseY, x, distance, isNight, z);
 
       positions.push(x, channelY + 0.018, z);
       uvs.push(travelled / 24, column / (columns - 1));
       const bankEdgeFade = 1 - smoothstep(34, RIVER_BANK_HALF_WIDTH, distance);
-      const coastFade = getRiverCoastFade(x, isNight);
+      const coastFade = getRiverCoastFade(x, isNight, z);
       colors.push(1, 1, 1, opacity * bankEdgeFade * coastFade);
     }
   }
@@ -262,7 +324,7 @@ export function buildRiverSurfaceGeometry(
     const progress = i / segments;
     const halfWidth = RIVER_WATER_HALF_WIDTH * getRiverWidthScale(progress);
     const endOpacity = getRiverSourceOpacity(progress)
-      * (isNight ? getRiverMouthOpacity(progress, true) : getRiverCoastFade(point.x, false));
+      * (isNight ? getRiverMouthOpacity(progress, true) : getRiverCoastFade(point.x, false, point.z));
 
     for (let column = 0; column < columns; column++) {
       const lateral = crossSection[column];
