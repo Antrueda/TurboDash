@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const RIVER_WATER_HALF_WIDTH = 8.5;
 export const RIVER_BANK_HALF_WIDTH = 26;
+export const RIVER_TERRAIN_BANK_HALF_WIDTH = 52;
 export const RIVER_BED_TARGET_Y = -0.56;
 export const RIVER_WATER_LEVEL = -0.075;
 
@@ -22,7 +23,7 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 export function getRiverChannelInfluence(
   distance: number,
   waterHalfWidth = RIVER_WATER_HALF_WIDTH,
-  bankHalfWidth = RIVER_BANK_HALF_WIDTH,
+  bankHalfWidth = RIVER_TERRAIN_BANK_HALF_WIDTH,
 ): number {
   if (!Number.isFinite(distance)) return 0;
   const d = Math.max(0, distance);
@@ -78,7 +79,7 @@ export function getRiverSourceOpacity(progress: number): number {
 }
 
 export function getRiverMouthOpacity(progress: number, isNight = false): number {
-  return 1 - smoothstep(isNight ? 0.88 : 0.68, 1, progress);
+  return 1 - smoothstep(isNight ? 0.9 : 0.78, 1, progress);
 }
 
 export function getRiverWidthScale(progress: number): number {
