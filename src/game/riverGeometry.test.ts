@@ -13,6 +13,7 @@ import {
   getRiverMouthOpacity,
   getRiverWidthScale,
   getRiverSurfaceProfileAt,
+  getRiverWaterSurfaceHeight,
   buildRiverBedGeometry,
   buildRiverSurfaceGeometry,
   COASTAL_WATER_LEVEL,
@@ -69,20 +70,29 @@ test('river channel geometry builders return indexed buffer geometry', () => {
     new THREE.Vector3(0, 0, 10),
     new THREE.Vector3(20, 0, 0),
   ]);
-  const bed = buildRiverBedGeometry(curve, () => 0, 16);
-  const surface = buildRiverSurfaceGeometry(curve, 16);
+  const bed = buildRiverBedGeometry(curve, () => 3, 16);
+  const surface = buildRiverSurfaceGeometry(curve, 16, false, () => 3);
 
   assert.ok(bed.index && bed.attributes.position.count > 0);
   assert.equal(bed.attributes.color.itemSize, 4);
   assert.ok(surface.index && surface.attributes.position.count > 0);
   assert.equal(surface.attributes.color.itemSize, 4);
-  assert.equal(surface.attributes.position.count, 17 * 9);
+  assert.equal(surface.attributes.position.count, 17 * 15);
   const waterColors = surface.attributes.color;
-  assert.ok(waterColors.getX(4) < waterColors.getX(0), 'The river centre should be darker than its shallow edges');
+  assert.ok(waterColors.getX(7) < waterColors.getX(0), 'The river centre should be darker than its shallow edges');
+
+  const middleRow = 8;
+  const centerVertex = middleRow * 15 + 7;
+  const bankVertex = middleRow * 15;
+  const surfacePositions = surface.attributes.position;
+  assert.ok(Math.abs(surfacePositions.getY(centerVertex) - RIVER_WATER_LEVEL) < 1e-5);
+  assert.ok(Math.abs(surfacePositions.getY(bankVertex) - 3) < 1e-5);
+  assert.ok(waterColors.getW(centerVertex) > waterColors.getW(bankVertex));
+
   const bedNormals = bed.attributes.normal;
   const surfaceNormals = surface.attributes.normal;
   assert.ok(bedNormals.getY(0) > 0.9);
-  assert.ok(surfaceNormals.getY(0) > 0.9);
+  assert.ok(surfaceNormals.getY(centerVertex) > 0.9);
 
   bed.dispose();
   surface.dispose();
@@ -111,6 +121,16 @@ test('river surface profile reports deep water at the center and shallower water
   assert.ok(center.waterHalfWidth > 9);
   assert.ok(bank.distance > center.distance);
   assert.ok(bank.depth < center.depth);
+});
+
+test('river water surface follows the carved bed and meets terrain at the bank', () => {
+  const center = getRiverWaterSurfaceHeight(3, 0, 0, false, 0);
+  const middleBank = getRiverWaterSurfaceHeight(3, 0, 28, false, 0);
+  const outerBank = getRiverWaterSurfaceHeight(3, 0, 56, false, 0);
+
+  assert.ok(Math.abs(center - RIVER_WATER_LEVEL) < 1e-5);
+  assert.ok(middleBank > center && middleBank < 3);
+  assert.equal(outerBank, 3);
 });
 
 
