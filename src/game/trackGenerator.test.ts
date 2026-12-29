@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateRandomTrackBlueprint } from './trackGenerator';
 import { buildCustomTrack } from './tracks';
-import type { TrackBiome, TrackRouteStyle } from './types';
+import type { CustomTrackBlueprint, TrackBiome, TrackRouteStyle } from './types';
 
 test('Epic generated circuits are larger and expose more control points than long circuits', () => {
   const long = generateRandomTrackBlueprint({
@@ -98,6 +98,34 @@ test('All five biomes select matching landscape palettes and preserve the route 
     );
     assert.equal(track.routeStyle, 'hybrid');
   });
+});
+
+
+test('Legacy or incomplete saved blueprints fall back safely instead of crashing startup', () => {
+  const current = generateRandomTrackBlueprint({
+    seed: 911,
+    biome: 'tropical_dawn',
+    routeStyle: 'spiral',
+  });
+  const legacy = {
+    ...current,
+    name: undefined,
+    biome: 'old_biome',
+    routeStyle: 'unknown_route',
+    landscapeStyle: 'unknown_landscape',
+    rampFractions: undefined,
+    boostFractions: undefined,
+    tunnelFractions: [0.25, Number.NaN, 1.5],
+    jumpFractions: undefined,
+  } as unknown as CustomTrackBlueprint;
+
+  const track = buildCustomTrack(legacy);
+  assert.equal(track.name, 'Mi Circuito Turbo');
+  assert.equal(track.biome, 'coastal_day');
+  assert.equal(track.routeStyle, 'classic');
+  assert.equal(track.tunnels?.length, 1);
+  assert.equal(track.jumpGates?.length, 0);
+  assert.ok(track.samples.length > 0);
 });
 
 test('Each route archetype generates a visibly different plan-view layout', () => {
