@@ -6,8 +6,8 @@ export const RIVER_TERRAIN_BANK_HALF_WIDTH = 56;
 export const RIVER_BED_TARGET_Y = -2.25;
 export const COASTAL_WATER_LEVEL = 0.085;
 export const RIVER_WATER_LEVEL = COASTAL_WATER_LEVEL;
-/** Water fades into the bank instead of ending as a flat, floating ribbon. */
-export const RIVER_WATER_FADE_HALF_WIDTH = 28;
+/** Water fades all the way to the outer edge of the carved terrain channel. */
+export const RIVER_WATER_FADE_HALF_WIDTH = RIVER_TERRAIN_BANK_HALF_WIDTH;
 
 export interface RiverPathPoint {
   x: number;
@@ -412,7 +412,7 @@ export function buildRiverSurfaceGeometry(
       const channelInfluence =
         getRiverChannelInfluence(distance) * getRiverCoastFade(x, isNight, z);
       const widthScale = getRiverWidthScale(progress);
-      const fadeWidth = RIVER_WATER_FADE_HALF_WIDTH * widthScale;
+      const fadeWidth = RIVER_WATER_FADE_HALF_WIDTH;
       const innerWaterWidth = RIVER_WATER_HALF_WIDTH * widthScale;
       const shorelineFade = 1 - smoothstep(innerWaterWidth, fadeWidth, distance);
       const edgeAmount = smoothstep(0.12, 0.85, Math.abs(lateral));
