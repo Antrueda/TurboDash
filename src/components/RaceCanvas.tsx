@@ -36,6 +36,7 @@ import {
   KartPreset,
   ItemType,
   KartSimState,
+  KartSurfaceType,
   PlayerHudSummary,
   PlayMode,
   TrackDef,
@@ -469,6 +470,26 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       p.maxLife = maxLife;
       p.color = color;
       p.streak = streak;
+    }
+
+    function spawnSurfaceEntryEffect(kart: KartSimState, surface: KartSurfaceType) {
+      if (surface === 'track') return;
+      const count = surface === 'water' ? 18 : surface === 'sand' ? 10 : 7;
+      const color = surface === 'water' ? '#7dd3fc' : surface === 'sand' ? '#d6b47c' : '#86efac';
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const speed = surface === 'water' ? 2.2 + Math.random() * 3.8 : 1.2 + Math.random() * 2.6;
+        spawnParticle(
+          kart.worldX + Math.cos(angle) * 0.55,
+          kart.worldY + 0.12,
+          kart.worldZ + Math.sin(angle) * 0.55,
+          Math.cos(angle) * speed,
+          surface === 'water' ? 2.4 + Math.random() * 3.2 : 0.8 + Math.random() * 1.8,
+          Math.sin(angle) * speed,
+          color,
+          surface === 'water' ? 0.58 : 0.38,
+        );
+      }
     }
 
     // Pooled InstancedMesh volumetric tire smoke & wet spray puffs
@@ -911,6 +932,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let prevOnlineBoostTimer = 0;
     let prevOnlineAirborne = false;
     let prevOnlineItem = 'none';
+    let prevOnlineSurface: KartSurfaceType = 'track';
     let prevOnlineLap = 1;
     let prevOnlineStaggerTimer = 0;
 
@@ -1335,12 +1357,15 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         k.gearShiftTimer = nk.gearShiftTimer ?? 0;
         k.gearShiftDir = nk.gearShiftDir ?? 1;
         k.impactSide = nk.impactSide ?? 0;
+        k.surfaceType = nk.surfaceType ?? 'track';
+        k.waterDepth = nk.waterDepth ?? 0;
+        k.surfaceGroundY = Number.isFinite(nk.surfaceGroundY) ? nk.surfaceGroundY : sampleTrackAtS(activeTrack, k.s).y;
         k.wheelSpin += k.speed * dt * 1.15;
 
         const samp = sampleTrackAtS(activeTrack, k.s);
-        k.worldX = samp.x + samp.rx * k.lateral + samp.ux * k.jumpY;
-        k.worldY = samp.y + samp.ry * k.lateral + samp.uy * k.jumpY;
-        k.worldZ = samp.z + samp.rz * k.lateral + samp.uz * k.jumpY;
+        k.worldX = samp.x + samp.rx * k.lateral + (k.surfaceType === 'track' ? samp.ux * k.jumpY : 0);
+        k.worldY = k.surfaceGroundY + k.jumpY;
+        k.worldZ = samp.z + samp.rz * k.lateral + (k.surfaceType === 'track' ? samp.uz * k.jumpY : 0);
       });
 
       raceState.countdown = netRace.countdown;
@@ -1364,6 +1389,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
 
         const localKart = getPrimaryKart();
+        if (localKart.surfaceType !== prevOnlineSurface) {
+          spawnSurfaceEntryEffect(localKart, localKart.surfaceType);
+          prevOnlineSurface = localKart.surfaceType;
+        }
         if (localKart.airborne && !prevOnlineAirborne) {
           arcadeAudio.playJump();
         } else if (!localKart.airborne && prevOnlineAirborne) {
@@ -1493,6 +1522,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         prevOnlineBoostTimer = 0;
         prevOnlineAirborne = false;
         prevOnlineItem = 'none';
+        prevOnlineSurface = 'track';
         prevOnlineLap = 1;
         resetCameraAnchors();
       }
@@ -1652,6 +1682,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
         if (events.weatherChanged !== null) {
           arcadeAudio.playWeatherChange(events.weatherChanged === 'rain');
+        }
+        if (events.playerSurfaceChanged) {
+          const kart = getPrimaryKart();
+          spawnSurfaceEntryEffect(kart, events.playerSurfaceChanged);
         }
         if (events.playerHitHazard) {
           arcadeAudio.playHazardBump();
