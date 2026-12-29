@@ -119,33 +119,35 @@ export function samplePerimeterTerrainHeight(
 }
 
 
+export type TerrainLodTier = 'high' | 'medium' | 'low';
+
 /**
- * Select a deterministic geometry density for a terrain sector based on its
- * distance from the elevation transition band around the protected track.
- * Lower-detail sectors remain on the horizon; dense sectors frame the hills
- * closest to the playable area.
+ * Select a sector LOD from the nearest active camera. Separate enter/leave
+ * thresholds provide hysteresis so the mesh does not flicker between tiers.
  */
-export function getTerrainLodSegments(
-  sectorCenterRadius: number,
-  sectorMaxRadius: number,
-  protectedRadius: number,
-  lowQuality = false,
-): number {
-  const safeRadius = Math.max(0, protectedRadius);
-  const entirelyFlat = sectorMaxRadius <= safeRadius;
-  const distanceOutsideTrack = Math.max(0, sectorCenterRadius - safeRadius);
+export function chooseTerrainLodTier(
+  distance: number,
+  currentTier?: TerrainLodTier,
+): TerrainLodTier {
+  if (!Number.isFinite(distance)) return 'low';
+  const d = Math.max(0, distance);
 
-  // Fully protected sectors are flat and can stay coarse. The transition
-  // zone and the first visible hills receive the highest density; the far
-  // horizon uses progressively fewer vertices.
-  const fullQualitySegments = entirelyFlat
-    ? 6
-    : distanceOutsideTrack <= 70
-      ? 24
-      : distanceOutsideTrack <= 150
-        ? 12
-        : 6;
+  if (!currentTier) {
+    return d <= 160 ? 'high' : d <= 330 ? 'medium' : 'low';
+  }
 
+  if (currentTier === 'high') {
+    return d > 220 ? (d > 390 ? 'low' : 'medium') : 'high';
+  }
+  if (currentTier === 'medium') {
+    return d < 140 ? 'high' : d > 390 ? 'low' : 'medium';
+  }
+  return d < 140 ? 'high' : d < 330 ? 'medium' : 'low';
+}
+
+/** Geometry resolution per tier; software rendering receives a smaller cap. */
+export function getTerrainLodSegments(tier: TerrainLodTier, lowQuality = false): number {
+  const fullQualitySegments = tier === 'high' ? 24 : tier === 'medium' ? 12 : 6;
   return lowQuality
     ? Math.max(4, Math.floor(fullQualitySegments / 2))
     : fullQualitySegments;
