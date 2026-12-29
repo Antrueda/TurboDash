@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { arcadeAudio } from '../game/audio';
 import {
   computeDriverArmPose,
@@ -23,6 +26,7 @@ import {
   KartRig,
   TrackSceneObjects,
 } from '../game/sceneBuilder';
+import { getEnvironmentTexture } from '../game/textures';
 import { sampleTrackAtS } from '../game/tracks';
 import {
   AccessibilitySettings,
@@ -127,6 +131,88 @@ function wrapDeltaS(a: number, b: number, len: number): number {
   if (d > len * 0.5) d -= len;
   if (d < -len * 0.5) d += len;
   return d;
+}
+
+/**
+ * Scene pass for the post-processing composer that mirrors the direct render
+ * path: single full viewport on `camera`, or two scissored halves (camera /
+ * camera2) for local split-screen. Writes into the composer's read buffer so
+ * bloom and the final OutputPass can consume it in HDR.
+ */
+class SplitSceneRenderPass extends Pass {
+  readonly isRenderPass = true;
+
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.Camera;
+  private readonly camera2: THREE.Camera;
+  private readonly shouldSplit: () => boolean;
+  private readonly getViewSize: () => { width: number; height: number };
+  private readonly savedViewport = new THREE.Vector4();
+  private readonly savedScissor = new THREE.Vector4();
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    camera2: THREE.Camera,
+    shouldSplit: () => boolean,
+    getViewSize: () => { width: number; height: number },
+  ) {
+    super();
+    this.scene = scene;
+    this.camera = camera;
+    this.camera2 = camera2;
+    this.shouldSplit = shouldSplit;
+    this.getViewSize = getViewSize;
+    this.clear = true;
+    this.needsSwap = false;
+  }
+
+  render(
+    renderer: THREE.WebGLRenderer,
+    _writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    const oldAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+
+    const { width: logicalW } = this.getViewSize();
+    const rtW = readBuffer.width;
+    const rtH = readBuffer.height;
+    const scaleX = rtW / Math.max(1, logicalW);
+
+    renderer.getViewport(this.savedViewport);
+    renderer.getScissor(this.savedScissor);
+    const savedScissorTest = renderer.getScissorTest();
+
+    renderer.setRenderTarget(readBuffer);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, rtW, rtH);
+    if (this.clear) {
+      renderer.clear(renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil);
+    }
+
+    if (this.shouldSplit()) {
+      const halfLogical = Math.max(1, Math.floor(logicalW / 2));
+      const leftPx = Math.min(rtW, Math.max(1, Math.round(halfLogical * scaleX)));
+      const rightPx = Math.max(1, rtW - leftPx);
+      renderer.setScissorTest(true);
+      renderer.setViewport(0, 0, leftPx, rtH);
+      renderer.setScissor(0, 0, leftPx, rtH);
+      renderer.render(this.scene, this.camera);
+
+      renderer.setViewport(leftPx, 0, rightPx, rtH);
+      renderer.setScissor(leftPx, 0, rightPx, rtH);
+      renderer.render(this.scene, this.camera2);
+    } else {
+      renderer.setViewport(0, 0, rtW, rtH);
+      renderer.render(this.scene, this.camera);
+    }
+
+    renderer.setScissorTest(savedScissorTest);
+    renderer.setScissor(this.savedScissor);
+    renderer.setViewport(this.savedViewport);
+    renderer.autoClear = oldAutoClear;
+  }
 }
 
 interface ParticleSlot {
@@ -241,7 +327,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isSoftwareGl ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -251,21 +337,19 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
     const camera2 = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTex = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-    scene.environment = envTex;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
-
     const hemiLight = new THREE.HemisphereLight('#b8e6ff', '#cbd5e1', 0.85);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight('#fff6e5', 1.75);
     sunLight.position.set(70, 120, 65);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.width = 1024;
-    sunLight.shadow.mapSize.height = 1024;
+    if (isSoftwareGl) {
+      sunLight.shadow.mapSize.set(1024, 1024);
+    } else {
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.radius = 3;
+      sunLight.shadow.blurSamples = 12;
+    }
     sunLight.shadow.camera.near = 20;
     sunLight.shadow.camera.far = 320;
     const d = 115;
@@ -273,8 +357,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.02;
+    // VSM blurs the shadow map, so it prefers a zero bias with a small normal bias.
+    sunLight.shadow.bias = isSoftwareGl ? -0.0005 : 0;
+    sunLight.shadow.normalBias = isSoftwareGl ? 0.02 : 0.03;
     scene.add(sunLight);
 
     // Build Kart Rigs dynamically so Character Editor updates apply live
@@ -507,6 +592,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
       trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl);
       scene.add(trackScene.group);
+      // Biome-specific equirect procedural sky; three converts it to PMREM automatically.
+      scene.environment = getEnvironmentTexture(track.biome);
+      scene.environmentIntensity = track.biome === 'starry_night' ? 0.55 : 0.85;
     }
 
     rebuildTrackScene(activeTrack);
@@ -625,6 +713,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let viewW = container.clientWidth || window.innerWidth;
     let viewH = container.clientHeight || window.innerHeight;
     let lastSplitActive = false;
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    let scenePass: SplitSceneRenderPass | null = null;
 
     const updateCameraAspects = (isSplit: boolean) => {
       if (isSplit) {
@@ -646,8 +738,26 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       viewH = container.clientHeight || window.innerHeight;
       updateCameraAspects(playModeRef.current === 'local' && phaseRef.current !== 'title');
       renderer.setSize(viewW, viewH, false);
+      if (composer) composer.setSize(viewW, viewH);
     };
     handleResize();
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(viewW, viewH);
+      scenePass = new SplitSceneRenderPass(
+        scene,
+        camera,
+        camera2,
+        () => playModeRef.current === 'local' && phaseRef.current !== 'title',
+        () => ({ width: viewW, height: viewH }),
+      );
+      composer.addPass(scenePass);
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(viewW, viewH), 0.35, 0.45, 0.82);
+      composer.addPass(bloomPass);
+      outputPass = new OutputPass();
+      composer.addPass(outputPass);
+    }
     const resizeObs = new ResizeObserver(handleResize);
     resizeObs.observe(container);
 
@@ -1138,9 +1248,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             mat.map.offset.y = (mat.map.offset.y - dt * 1.8) % 1;
           }
         });
-        if (trackScene.waterMaterial?.map) {
-          trackScene.waterMaterial.map.offset.x = (trackScene.waterMaterial.map.offset.x + dt * 0.08) % 1;
-          trackScene.waterMaterial.map.offset.y = (trackScene.waterMaterial.map.offset.y + dt * 0.05) % 1;
+        if (trackScene.waterMaterial) {
+          const waterMap = trackScene.waterMaterial.map;
+          if (waterMap) {
+            waterMap.offset.x = (waterMap.offset.x + dt * 0.08) % 1;
+            waterMap.offset.y = (waterMap.offset.y + dt * 0.05) % 1;
+          }
+          const waterNormalMap = trackScene.waterMaterial.normalMap;
+          if (waterNormalMap) {
+            waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.06) % 1;
+            waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.045) % 1;
+          }
         }
         if (trackScene.ferrisWheel) {
           trackScene.ferrisWheel.rotation.x += dt * 0.25;
@@ -1473,7 +1591,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       }
 
-      if (shouldSplit) {
+      if (composer) {
+        composer.render(dt);
+      } else if (shouldSplit) {
         const halfW = Math.max(1, Math.floor(viewW / 2));
         const rightW = Math.max(1, viewW - halfW);
         renderer.setScissorTest(true);
@@ -1831,7 +1951,12 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       particleMat.dispose();
       smokeGeo.dispose();
       smokeMat.dispose();
-      envTex.dispose();
+      // Cached biome environment textures are shared; only drop the reference.
+      scene.environment = null;
+      composer?.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      scenePass?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
