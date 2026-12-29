@@ -13,6 +13,9 @@ import type {
   TrackControlPoint,
   TrackDef,
   TrackPointSample,
+  TrackRouteStyle,
+  TunnelSectionDef,
+  JumpGateDef,
   WeatherMode,
 } from './types.ts';
 
@@ -75,6 +78,9 @@ export function buildTrackFromControlPoints(params: {
   subtitle: string;
   biome: TrackBiome;
   landscapeStyle?: TerrainLandscapeStyle;
+  routeStyle?: TrackRouteStyle;
+  tunnelFractions?: number[];
+  jumpFractions?: number[];
   defaultWeather?: WeatherMode;
   chaosLevel?: ChaosLevel;
   isCustom?: boolean;
@@ -171,6 +177,42 @@ export function buildTrackFromControlPoints(params: {
     height: r.height ?? 1.55,
   }));
 
+  // Mandatory jump gaps are paired with a take-off ramp far enough ahead
+  // for both human and AI karts to become airborne before reaching the gap.
+  const jumpGates: JumpGateDef[] = (params.jumpFractions ?? []).map((fraction, idx) => {
+    const s = THREE.MathUtils.clamp(fraction, 0.06, 0.94) * totalLength;
+    return {
+      id: `${params.id}-jump-${idx}`,
+      s,
+      gapStartS: Math.max(0, s - 3.2),
+      gapEndS: Math.min(totalLength - 1, s + 9.5),
+      lateral: 0,
+      width: params.halfWidth * 1.8,
+    };
+  });
+  const mandatoryRamps: RampDef[] = jumpGates.map((gate) => ({
+    id: `${gate.id}-takeoff`,
+    s: Math.max(0, gate.s - 7.2),
+    lateral: 0,
+    width: Math.min(7.8, params.halfWidth * 1.1),
+    length: 10.5,
+    height: 2.6,
+  }));
+  ramps.push(...mandatoryRamps);
+
+  const tunnels: TunnelSectionDef[] = (params.tunnelFractions ?? []).map((fraction, idx) => {
+    const sectionLength = Math.min(54, Math.max(34, totalLength * 0.075));
+    const startS = THREE.MathUtils.clamp(fraction, 0.04, 0.92) * (totalLength - sectionLength);
+    return {
+      id: `${params.id}-tunnel-${idx}`,
+      startS,
+      endS: startS + sectionLength,
+      halfWidth: params.halfWidth + 3.2,
+      height: 5.8,
+      mountainRadius: 42,
+    };
+  });
+
   const itemBoxes: ItemBoxDef[] = [];
   params.itemClusters.forEach((cluster, cIdx) => {
     const s = (((cluster.t % 1) + 1) % 1) * totalLength;
@@ -207,6 +249,9 @@ export function buildTrackFromControlPoints(params: {
     subtitle: params.subtitle,
     biome: params.biome,
     landscapeStyle: params.landscapeStyle,
+    routeStyle: params.routeStyle ?? 'classic',
+    tunnels,
+    jumpGates,
     defaultWeather: params.defaultWeather ?? 'dynamic',
     chaosLevel,
     isCustom: params.isCustom,
@@ -227,7 +272,6 @@ export function buildTrackFromControlPoints(params: {
 }
 
 export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
-  const isNight = blueprint.biome === 'starry_night';
   const chaosLevel: ChaosLevel = blueprint.chaosLevel ?? 'calm';
   const safePoints =
     blueprint.points.length >= 6 ? blueprint.points : CUSTOM_TRACK_TEMPLATES[0].blueprint.points;
@@ -236,19 +280,56 @@ export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
     chaosLevel === 'extreme'
       ? [0.12, 0.28, 0.44, 0.6, 0.76, 0.9]
       : chaosLevel === 'lively'
-      ? [0.13, 0.31, 0.5, 0.69, 0.87]
-      : [0.14, 0.36, 0.58, 0.8];
+        ? [0.13, 0.31, 0.5, 0.69, 0.87]
+        : [0.14, 0.36, 0.58, 0.8];
+
+  const biomeVisuals: Record<TrackBiome, {
+    subtitle: string;
+    landscapeStyle: TerrainLandscapeStyle;
+    skyColor: string;
+    fogColor: string;
+    accentHex: string;
+  }> = {
+    coastal_day: {
+      subtitle: 'Costa',
+      landscapeStyle: blueprint.landscapeStyle ??
+        (chaosLevel === 'extreme' ? 'coastal-cliffs' : 'green-meadow'),
+      skyColor: '#cdeeff', fogColor: '#d9f2ff', accentHex: '#ff5a00',
+    },
+    starry_night: {
+      subtitle: 'Nocturno',
+      landscapeStyle: blueprint.landscapeStyle ??
+        (chaosLevel === 'extreme' ? 'crater-ridges' : 'misty-highlands'),
+      skyColor: '#060a1d', fogColor: '#0b1230', accentHex: '#38bdf8',
+    },
+    volcanic_dusk: {
+      subtitle: 'Volcánico',
+      landscapeStyle: blueprint.landscapeStyle ?? 'volcanic-caldera',
+      skyColor: '#2b1827', fogColor: '#572c37', accentHex: '#fb923c',
+    },
+    alpine_snow: {
+      subtitle: 'Alpino',
+      landscapeStyle: blueprint.landscapeStyle ?? 'alpine-snowfields',
+      skyColor: '#b9d8e9', fogColor: '#dbeaf2', accentHex: '#38bdf8',
+    },
+    tropical_dawn: {
+      subtitle: 'Tropical',
+      landscapeStyle: blueprint.landscapeStyle ?? 'tropical-jungle',
+      skyColor: '#91d8c2', fogColor: '#c3ead3', accentHex: '#10b981',
+    },
+  };
+  const visuals = biomeVisuals[blueprint.biome] ?? biomeVisuals.coastal_day;
+  const routeStyle: TrackRouteStyle = blueprint.routeStyle ?? 'classic';
 
   return buildTrackFromControlPoints({
     id: blueprint.id,
     name: blueprint.name.trim() || 'Mi Circuito Turbo',
-    subtitle: `${isNight ? 'Nocturno' : 'Costero'} · ${
-      chaosLevel === 'extreme' ? 'Caos Total' : chaosLevel === 'lively' ? 'Circuito Vivo' : 'Clásico'
-    }${blueprint.authorName ? ` · por ${blueprint.authorName}` : ''}`,
+    subtitle: `${visuals.subtitle} · ${routeStyle === 'underground' ? 'Subterráneo' : routeStyle === 'spiral' ? 'Espiral' : routeStyle === 'mountain' ? 'Montaña' : routeStyle === 'hybrid' ? 'Ruta mixta' : 'Clásico'} · ${chaosLevel === 'extreme' ? 'Caos Total' : chaosLevel === 'lively' ? 'Circuito Vivo' : 'Clásico'}${blueprint.authorName ? ` · por ${blueprint.authorName}` : ''}`,
     biome: blueprint.biome,
-    landscapeStyle: isNight
-      ? (chaosLevel === 'extreme' ? 'crater-ridges' : 'misty-highlands')
-      : (chaosLevel === 'extreme' ? 'coastal-cliffs' : 'green-meadow'),
+    landscapeStyle: visuals.landscapeStyle,
+    routeStyle,
+    tunnelFractions: blueprint.tunnelFractions ?? [],
+    jumpFractions: blueprint.jumpFractions ?? [],
     defaultWeather: blueprint.weather ?? 'dynamic',
     chaosLevel,
     isCustom: true,
@@ -267,9 +348,9 @@ export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
       height: chaosLevel === 'extreme' ? 1.85 : 1.65,
     })),
     itemClusters: clusterFracs.map((t) => ({ t, count: 3 })),
-    skyColor: isNight ? '#060a1d' : '#cdeeff',
-    fogColor: isNight ? '#0b1230' : '#d9f2ff',
-    accentHex: isNight ? '#38bdf8' : '#ff5a00',
+    skyColor: visuals.skyColor,
+    fogColor: visuals.fogColor,
+    accentHex: visuals.accentHex,
   });
 }
 
@@ -430,6 +511,8 @@ export const TRACKS: TrackDef[] = [
   buildTrackFromControlPoints({
     id: 'rampa-estelar',
     landscapeStyle: 'starry-highlands',
+    routeStyle: 'mountain',
+    jumpFractions: [0.29, 0.74],
     name: 'Rampa Estelar',
     subtitle: 'Constelaciones, niebla mística y grandes saltos',
     biome: 'starry_night',
@@ -608,6 +691,9 @@ export const TRACKS: TrackDef[] = [
   buildTrackFromControlPoints({
     id: 'nebulosa-bruma',
     landscapeStyle: 'misty-highlands',
+    routeStyle: 'underground',
+    tunnelFractions: [0.42, 0.76],
+    jumpFractions: [0.6],
     name: 'Nebulosa Bruma',
     subtitle: 'Montaña nocturna entre niebla espesa y turbos encadenados',
     biome: 'starry_night',
