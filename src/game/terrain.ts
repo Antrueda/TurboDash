@@ -364,7 +364,7 @@ export function sampleTrackAwareTerrainHeight(
     height *= shoreMask;
   }
 
-  return Math.max(0, height);
+  return height;
 }
 
 export interface TerrainSurfaceBlend {
