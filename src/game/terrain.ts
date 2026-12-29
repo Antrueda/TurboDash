@@ -4,6 +4,7 @@
  * The playable road remains a separate mesh. This module only raises the
  * surrounding landscape and keeps a safe, flat corridor around each track.
  */
+import * as THREE from 'three';
 import { fbm, valueNoise } from './textureNoise';
 import type { TerrainLandscapeStyle } from './types';
 
