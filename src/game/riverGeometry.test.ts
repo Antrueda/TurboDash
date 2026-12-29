@@ -8,6 +8,7 @@ import {
   getRiverCoastFade,
   getRiverMouthOpacity,
   getRiverWidthScale,
+  getRiverSurfaceProfileAt,
   buildRiverBedGeometry,
   buildRiverSurfaceGeometry,
   COASTAL_WATER_LEVEL,
@@ -94,4 +95,16 @@ test('river surface and sandy bed fade into the coastal sea', () => {
   assert.equal(getRiverCoastFade(80), 1);
   assert.ok(getRiverCoastFade(112) > 0 && getRiverCoastFade(112) < 1);
   assert.equal(getRiverCoastFade(140), 0);
+});
+
+
+test('river surface profile reports deep water at the center and shallower water at its banks', () => {
+  const center = getRiverSurfaceProfileAt(-90, -45);
+  const bank = getRiverSurfaceProfileAt(-90, -14);
+
+  assert.ok(center.distance < 2);
+  assert.ok(center.depth > 2.0);
+  assert.ok(center.waterHalfWidth > 9);
+  assert.ok(bank.distance > center.distance);
+  assert.ok(bank.depth < center.depth);
 });
