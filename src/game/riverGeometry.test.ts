@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   getDistanceToRiverPath,
+  getCoastalSeaFade,
+  getCoastalShorelineX,
+  buildCoastalSeaGeometry,
   getRiverChannelInfluence,
   getRiverChannelTerrainHeight,
   getRiverCoastFade,
@@ -35,7 +38,7 @@ test('river channel has a depressed bed and smooth outer banks', () => {
 test('river channel blends back into the daytime coast', () => {
   const inland = getRiverChannelTerrainHeight(0, 40, 0, false);
   const shoreline = getRiverChannelTerrainHeight(0, 105, 0, false);
-  const sea = getRiverChannelTerrainHeight(0, 140, 0, false);
+  const sea = getRiverChannelTerrainHeight(0, 180, 0, false);
 
   assert.equal(inland, RIVER_BED_TARGET_Y);
   assert.ok(shoreline > RIVER_BED_TARGET_Y);
@@ -107,4 +110,22 @@ test('river surface profile reports deep water at the center and shallower water
   assert.ok(center.waterHalfWidth > 9);
   assert.ok(bank.distance > center.distance);
   assert.ok(bank.depth < center.depth);
+});
+
+
+test('coastline curves around the bay and the sea mesh starts at that shared shoreline', () => {
+  const northShore = getCoastalShorelineX(-220);
+  const centralShore = getCoastalShorelineX(0);
+  const southShore = getCoastalShorelineX(150);
+
+  assert.ok(northShore > centralShore + 20);
+  assert.ok(southShore > centralShore + 20);
+  assert.equal(getCoastalSeaFade(centralShore - 22, 0), 0);
+  assert.equal(getCoastalSeaFade(centralShore, 0), 1);
+
+  const sea = buildCoastalSeaGeometry(8, 12);
+  const positions = sea.attributes.position;
+  assert.ok(Math.abs(positions.getX(0) + 225 - getCoastalShorelineX(-290)) < 0.01);
+  assert.ok(Math.abs(positions.getX(8) + 225 - 350) < 0.01);
+  sea.dispose();
 });
