@@ -5,11 +5,14 @@ import {
   getDistanceToRiverPath,
   getRiverChannelInfluence,
   getRiverChannelTerrainHeight,
+  getRiverCoastFade,
   getRiverMouthOpacity,
   getRiverWidthScale,
   buildRiverBedGeometry,
   buildRiverSurfaceGeometry,
+  COASTAL_WATER_LEVEL,
   RIVER_BED_TARGET_Y,
+  RIVER_WATER_LEVEL,
 } from './riverGeometry';
 
 const path = [
@@ -73,4 +76,16 @@ test('river channel geometry builders return indexed buffer geometry', () => {
 
   bed.dispose();
   surface.dispose();
+});
+
+
+test('river and coastal sea share a single surface elevation', () => {
+  assert.equal(RIVER_WATER_LEVEL, COASTAL_WATER_LEVEL);
+  assert.equal(COASTAL_WATER_LEVEL, 0.085);
+});
+
+test('river surface and sandy bed fade into the coastal sea', () => {
+  assert.equal(getRiverCoastFade(80), 1);
+  assert.ok(getRiverCoastFade(112) > 0 && getRiverCoastFade(112) < 1);
+  assert.equal(getRiverCoastFade(140), 0);
 });
