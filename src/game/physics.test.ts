@@ -4,6 +4,7 @@ import {
   canKartCrossTrackRail,
   createInitialRaceState,
   getKartSurfaceResponse,
+  getSpeedSteeringMultiplier,
   sampleKartSurface,
   stepRaceSimulation,
   triggerKartItem,
@@ -26,6 +27,14 @@ const IDLE_INPUT: InputState = {
   useItemPressed: false,
   jumpPressed: false,
 };
+
+test('Steering remains agile at low speed and settles progressively at high speed', () => {
+  assert.equal(getSpeedSteeringMultiplier(0), 1);
+  assert.ok(getSpeedSteeringMultiplier(12) > getSpeedSteeringMultiplier(28));
+  assert.ok(getSpeedSteeringMultiplier(28) > getSpeedSteeringMultiplier(44));
+  assert.equal(getSpeedSteeringMultiplier(60), 0.8);
+  assert.equal(getSpeedSteeringMultiplier(-60), 0.8);
+});
 
 test('Auto-Accelerate + Smart Steering drives safely without user input', () => {
   const track = TRACKS[0];
