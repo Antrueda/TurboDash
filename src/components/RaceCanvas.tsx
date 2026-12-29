@@ -26,6 +26,11 @@ import {
   type WheelSuspensionInput,
 } from '../game/vehicleDynamics';
 import {
+  computeKartLightingFeedback,
+  createKartLightingFeedback,
+  type KartLightingInput,
+} from '../game/racingFeedback';
+import {
   buildTrackAndEnvironment,
   createAllKartRigs,
   KartRig,
@@ -99,6 +104,18 @@ const _wheelSuspensionInput: WheelSuspensionInput = {
   impactStaggerTimer: 0,
 };
 const _wheelSuspensionPose = createWheelSuspensionPose();
+const _kartLightingInput: KartLightingInput = {
+  speed: 0,
+  braking: false,
+  boostTimer: 0,
+  gearShiftTimer: 0,
+  driftDir: 0,
+  driftCharge: 0,
+  impactIntensity: 0,
+  impactStaggerTimer: 0,
+  wallScrapeTimer: 0,
+};
+const _kartLightingFeedback = createKartLightingFeedback();
 const _sparkVelDir = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
@@ -2333,6 +2350,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.shifterKnobMat.emissiveIntensity =
           kart.gearShiftTimer > 0 ? 1.45 : kart.boostTimer > 0 ? 0.85 : 0.25;
 
+        _kartLightingInput.speed = kart.speed;
+        _kartLightingInput.braking = isBraking;
+        _kartLightingInput.boostTimer = kart.boostTimer;
+        _kartLightingInput.gearShiftTimer = kart.gearShiftTimer;
+        _kartLightingInput.driftDir = kart.driftDir;
+        _kartLightingInput.driftCharge = kart.driftCharge;
+        _kartLightingInput.impactIntensity = kart.impactIntensity;
+        _kartLightingInput.impactStaggerTimer = kart.impactStaggerTimer;
+        _kartLightingInput.wallScrapeTimer = kart.wallScrapeTimer;
+        computeKartLightingFeedback(_kartLightingInput, _kartLightingFeedback);
+
         const activeItemVisual = activeItemVisuals.get(kart.id);
         const boostColor =
           kart.starTimer > 0 || activeItemVisual === 'star'
@@ -2340,17 +2368,19 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             : activeItemVisual === 'triple_boost'
               ? '#fb923c'
               : '#38bdf8';
-        rig.dashGlowMat.color.set(
-          kart.hitSlowTimer > 0 || kart.wallScrapeTimer > 0
-            ? '#fb7185'
-            : kart.boostTimer > 0
-              ? boostColor
-              : kart.driftDir !== 0
-                ? '#f97316'
-                : '#22c55e',
-        );
+        rig.dashGlowMat.color
+          .set(
+            kart.hitSlowTimer > 0 || kart.wallScrapeTimer > 0
+              ? '#fb7185'
+              : kart.boostTimer > 0
+                ? boostColor
+                : kart.driftDir !== 0
+                  ? '#f97316'
+                  : '#22c55e',
+          )
+          .multiplyScalar(_kartLightingFeedback.dashIntensity);
 
-        rig.brakeMat.emissiveIntensity = isBraking ? 2.0 : 0.65;
+        rig.brakeMat.emissiveIntensity = _kartLightingFeedback.brakeLightIntensity;
 
         if (kart.isPlayer && currentSettings.smartSteering) {
           rig.antennaTipMat.color.set(kart.smartAssistActive ? '#fde047' : '#38bdf8');
@@ -2528,8 +2558,16 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             auraMaterial.color.set('#fde047');
             auraMaterial.opacity = 0.88;
           }
-          rig.paintMat.emissive.setHex(0x000000);
-          rig.paintMat.emissiveIntensity = 0;
+          if (_kartLightingFeedback.impactGlowIntensity > 0.025) {
+            rig.paintMat.emissive.set('#fb7185');
+            rig.paintMat.emissiveIntensity = _kartLightingFeedback.impactGlowIntensity;
+          } else if (_kartLightingFeedback.driftGlowIntensity > 0.025) {
+            rig.paintMat.emissive.set('#f97316');
+            rig.paintMat.emissiveIntensity = _kartLightingFeedback.driftGlowIntensity;
+          } else {
+            rig.paintMat.emissive.setHex(0x000000);
+            rig.paintMat.emissiveIntensity = 0;
+          }
         }
       });
     }
