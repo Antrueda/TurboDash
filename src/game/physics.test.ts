@@ -871,7 +871,7 @@ test('Missing a mandatory jump gap triggers automatic recovery with a stronger p
   const state = createInitialRaceState(track, 0);
   state.countdown = 0;
   const player = state.karts.find((kart) => kart.playerSlot === 0)!;
-  player.s = gate.s - 0.7;
+  player.s = gate.gapEndS - 0.7;
   player.lastSafeS = gate.s - 28;
   player.lastSafeLateral = 0;
   player.speed = 32;
