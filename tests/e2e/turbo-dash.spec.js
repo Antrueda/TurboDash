@@ -17,7 +17,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
     if (message.type() === 'warning') consoleWarnings.push(text);
     if (text.includes('GLB kart unavailable') || text.includes('GLB is missing')) glbWarnings.push(text);
 
-    const loaded = text.match(/\\[TurboDash\\] GLB kart ready: (formula|sport|buggy)/);
+    const loaded = text.match(/\[TurboDash\] GLB kart ready: (formula|sport|buggy)/);
     if (loaded) loadedKartStyles.add(loaded[1]);
   });
   page.on('requestfailed', (request) => {
