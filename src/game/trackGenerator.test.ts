@@ -100,6 +100,27 @@ test('All five biomes select matching landscape palettes and preserve the route 
   });
 });
 
+test('Each route archetype generates a visibly different plan-view layout', () => {
+  const styles: TrackRouteStyle[] = ['classic', 'mountain', 'spiral', 'underground', 'hybrid'];
+  const blueprints = styles.map((routeStyle) => generateRandomTrackBlueprint({
+    seed: 8675309,
+    lengthPreset: 'epic',
+    biome: 'alpine_snow',
+    routeStyle,
+    chaosLevel: 'lively',
+  }));
+
+  for (let i = 0; i < blueprints.length; i++) {
+    for (let j = i + 1; j < blueprints.length; j++) {
+      assert.notDeepEqual(
+        blueprints[i].points.map((point) => point.pos.map((value, axis) => axis === 1 ? 0 : value)),
+        blueprints[j].points.map((point) => point.pos.map((value, axis) => axis === 1 ? 0 : value)),
+        `Route styles ${styles[i]} and ${styles[j]} should not share the same map geometry`,
+      );
+    }
+  }
+});
+
 test('Seeded track generation is deterministic across biome, route, and obstacle layout', () => {
   const options = {
     seed: 20261229,
