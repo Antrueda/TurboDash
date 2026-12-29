@@ -198,7 +198,16 @@ export function buildTrackFromControlPoints(params: {
     length: 10.5,
     height: 2.6,
   }));
-  ramps.push(...mandatoryRamps);
+  // Remove ordinary ramps that overlap the take-off approach. Otherwise
+  // multiple ramps can lift the kart at different points inside one gap.
+  const approachRamps = ramps.filter((ramp) =>
+    !jumpGates.some((gate) => {
+      const direct = Math.abs(ramp.s - gate.s);
+      const circular = Math.min(direct, totalLength - direct);
+      return circular < 18;
+    }),
+  );
+  ramps.splice(0, ramps.length, ...approachRamps, ...mandatoryRamps);
 
   const tunnels: TunnelSectionDef[] = (params.tunnelFractions ?? []).map((fraction, idx) => {
     const sectionLength = Math.min(54, Math.max(34, totalLength * 0.075));
