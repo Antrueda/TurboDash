@@ -2391,6 +2391,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
               boostTimer: kart.boostTimer,
               wallScrapeTimer: kart.wallScrapeTimer,
               impactIntensity: kart.impactIntensity,
+              surfaceType: kart.surfaceType,
             },
             _tireProfile,
           );
