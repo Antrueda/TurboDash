@@ -57,15 +57,20 @@ async function loadKartModel(style: KartBodyStyle): Promise<THREE.Group | null> 
       const response = await fetch(KART_MODEL_URLS[style], { credentials: 'same-origin' });
       if (!response.ok) throw new Error(`HTTP ${response.status} loading ${style} kart`);
 
-      const compressed = await response.arrayBuffer();
-      if (typeof DecompressionStream === 'undefined') {
-        throw new Error('This browser does not support gzip decompression; use procedural kart fallback.');
+      // The static server marks *.glb.gz responses with Content-Encoding: gzip.
+      // Fetch transparently decodes HTTP content encodings, so arrayBuffer()
+      // already contains the GLB bytes. Decompressing again corrupts the GLB.
+      const glbBytes = await response.arrayBuffer();
+      const signature = new Uint8Array(glbBytes, 0, 4);
+      if (
+        glbBytes.byteLength < 12 ||
+        signature[0] !== 0x67 ||
+        signature[1] !== 0x6c ||
+        signature[2] !== 0x54 ||
+        signature[3] !== 0x46
+      ) {
+        throw new Error(`Invalid GLB payload for ${style}; expected glTF binary signature.`);
       }
-
-      const decompressedStream = new Blob([compressed])
-        .stream()
-        .pipeThrough(new DecompressionStream('gzip'));
-      const glbBytes = await new Response(decompressedStream).arrayBuffer();
 
       const gltf = await kartModelLoader.parseAsync(
         glbBytes,
