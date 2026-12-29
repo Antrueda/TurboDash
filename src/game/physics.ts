@@ -107,7 +107,7 @@ export function sampleKartSurface(
   const isCoastal = !isNight && track.biome === 'coastal_day';
   const inSea =
     isCoastal &&
-    worldX >= getCoastalShorelineX(worldZ) &&
+    getCoastalSeaFade(worldX, worldZ) >= 0.999 &&
     worldX <= 350 &&
     Math.abs(worldZ) <= 290;
   const inRiver = !!river && river.distance <= river.waterHalfWidth + 1.4;
