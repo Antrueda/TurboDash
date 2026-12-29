@@ -911,7 +911,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
         const blend = getTerrainSurfaceBlend(slope, riverDistance, hasRiverChannel);
         const shoreDistance = worldX - getCoastalShorelineX(worldZ);
         const beachBand =
-          !isNight && track.biome === 'coastal_day'
+          hasCoastline
             ? smoothstepRange(-42, -28, shoreDistance) *
               (1 - smoothstepRange(-14, -2, shoreDistance))
             : 0;
@@ -1177,7 +1177,8 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   disposables.push(riverNormalMap, waterMat);
 
   let coastalWater: Water | null = null;
-  if (!isNight) {
+  const hasCoastline = track.biome === 'coastal_day' || track.biome === 'tropical_dawn';
+  if (hasCoastline) {
     const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
     const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
     const seaGeo = buildCoastalSeaGeometry(isTouchDevice ? 40 : 72, isTouchDevice ? 60 : 96);
@@ -1782,6 +1783,55 @@ export function buildTrackAndEnvironment(
   const deckNormals: number[] = [];
   const deckUvs: number[] = [];
   const deckIndices: number[] = [];
+  const jumpGates = track.jumpGates ?? [];
+  const isJumpGapSegment = (s: number): boolean =>
+    jumpGates.some((gate) => s >= gate.gapStartS && s <= gate.gapEndS);
+
+  // Spiral circuits wrap around a substantial landmark so the elevation
+  // changes read as a real structure rather than a floating ribbon.
+  if (track.routeStyle === 'spiral') {
+    const minTrackY = Math.min(...samples.map((sample) => sample.y));
+    const maxTrackY = Math.max(...samples.map((sample) => sample.y));
+    const towerBase = minTrackY - 5;
+    const towerTop = maxTrackY + 17;
+    const towerHeight = towerTop - towerBase;
+    const tower = new THREE.Group();
+    const coreMat = new THREE.MeshPhysicalMaterial({
+      color: track.biome === 'volcanic_dusk' ? '#4b3032' :
+        track.biome === 'alpine_snow' ? '#7b94a5' : '#26364e',
+      roughness: 0.38,
+      metalness: 0.48,
+      clearcoat: 0.8,
+      emissive: track.biome === 'volcanic_dusk' ? '#5c241d' : '#0b2945',
+      emissiveIntensity: 0.22,
+    });
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: track.accentHex,
+      emissive: track.accentHex,
+      emissiveIntensity: 0.85,
+      metalness: 0.35,
+      roughness: 0.24,
+    });
+    const coreGeo = new THREE.CylinderGeometry(10.5, 15.5, towerHeight, 24, 2, false);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.y = towerBase + towerHeight * 0.5;
+    core.castShadow = !isSoftwareGl;
+    core.receiveShadow = true;
+    tower.add(core);
+    const ringGeo = new THREE.TorusGeometry(13.2, 0.48, 8, 48);
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = towerBase + towerHeight * (0.24 + i * 0.19);
+      tower.add(ring);
+    }
+    const beaconGeo = new THREE.ConeGeometry(5.2, 8.5, 12);
+    const beacon = new THREE.Mesh(beaconGeo, ringMat);
+    beacon.position.y = towerTop + 4;
+    tower.add(beacon);
+    group.add(tower);
+    disposables.push(coreGeo, coreMat, ringGeo, beaconGeo, ringMat);
+  }
 
   for (let i = 0; i <= n; i++) {
     const s = samples[i % n];
@@ -1813,6 +1863,7 @@ export function buildTrackAndEnvironment(
   }
 
   for (let i = 0; i < n; i++) {
+    if (isJumpGapSegment(samples[i].s)) continue;
     const a = i * 4;
     const b = (i + 1) * 4;
     deckIndices.push(a + 0, a + 1, b + 1, a + 0, b + 1, b + 0);
@@ -1877,17 +1928,18 @@ export function buildTrackAndEnvironment(
   [-1, 1].forEach((side) => {
     const rPos: number[] = [];
     const rIdx: number[] = [];
-    const pipePts: THREE.Vector3[] = [];
+    const pipeRuns: THREE.Vector3[][] = [];
+    let activePipeRun: THREE.Vector3[] = [];
     const innerOff = side * (hw - 0.15);
     const outerOff = side * (hw + railThick);
     const midOff = (innerOff + outerOff) * 0.5;
 
     for (let i = 0; i <= n; i++) {
       const s = samples[i % n];
+      const inGap = i < n && isJumpGapSegment(s.s);
       const v0x = s.x + s.rx * innerOff;
       const v0y = s.y + s.ry * innerOff;
       const v0z = s.z + s.rz * innerOff;
-
       const v1x = s.x + s.rx * outerOff;
       const v1y = s.y + s.ry * outerOff;
       const v1z = s.z + s.rz * outerOff;
@@ -1897,8 +1949,11 @@ export function buildTrackAndEnvironment(
       rPos.push(v1x + s.ux * railHeight, v1y + s.uy * railHeight, v1z + s.uz * railHeight);
       rPos.push(v0x + s.ux * railHeight, v0y + s.uy * railHeight, v0z + s.uz * railHeight);
 
-      if (i < n && i % 2 === 0) {
-        pipePts.push(
+      if (inGap) {
+        if (activePipeRun.length > 1) pipeRuns.push(activePipeRun);
+        activePipeRun = [];
+      } else if (i < n && i % 2 === 0) {
+        activePipeRun.push(
           new THREE.Vector3(
             s.x + s.rx * midOff + s.ux * (railHeight + 0.08),
             s.y + s.ry * midOff + s.uy * (railHeight + 0.08),
@@ -1907,8 +1962,10 @@ export function buildTrackAndEnvironment(
         );
       }
     }
+    if (activePipeRun.length > 1) pipeRuns.push(activePipeRun);
 
     for (let i = 0; i < n; i++) {
+      if (isJumpGapSegment(samples[i].s)) continue;
       const a = i * 4;
       const b = (i + 1) * 4;
       rIdx.push(a + 3, a + 2, b + 2, a + 3, b + 2, b + 3);
@@ -1929,12 +1986,15 @@ export function buildTrackAndEnvironment(
     rMesh.castShadow = !isSoftwareGl;
     rMesh.receiveShadow = true;
     group.add(rMesh);
+    disposables.push(rGeo);
 
-    const pipeCurve = new THREE.CatmullRomCurve3(pipePts, true);
-    const pipeGeo = new THREE.TubeGeometry(pipeCurve, n, 0.11, 5, true);
-    const pipeMesh = new THREE.Mesh(pipeGeo, neonPipeMat);
-    group.add(pipeMesh);
-    disposables.push(rGeo, pipeGeo);
+    for (const pipeRun of pipeRuns) {
+      const pipeCurve = new THREE.CatmullRomCurve3(pipeRun, false, 'centripetal', 0.35);
+      const pipeGeo = new THREE.TubeGeometry(pipeCurve, Math.max(8, pipeRun.length * 3), 0.11, 5, false);
+      const pipeMesh = new THREE.Mesh(pipeGeo, neonPipeMat);
+      group.add(pipeMesh);
+      disposables.push(pipeGeo);
+    }
   });
 
   // 4. Sculpted U-Cradle Track Clips & Tapered Viaduct Support Pylons
@@ -1963,7 +2023,10 @@ export function buildTrackAndEnvironment(
     metalness: 0.28,
   });
   const clipStep = 6;
-  const clipCount = Math.floor(n / clipStep);
+  const clipSamples = samples.filter((sample, idx) =>
+    idx % clipStep === 0 && !isJumpGapSegment(sample.s),
+  );
+  const clipCount = clipSamples.length;
   const clipsMesh = new THREE.InstancedMesh(clipGeo, clipMat, clipCount);
   const dummy = new THREE.Object3D();
   const basisMat = new THREE.Matrix4();
@@ -1972,7 +2035,7 @@ export function buildTrackAndEnvironment(
   const vZ = new THREE.Vector3();
 
   for (let c = 0; c < clipCount; c++) {
-    const s = samples[c * clipStep];
+    const s = clipSamples[c];
     vX.set(-s.rx, -s.ry, -s.rz);
     vY.set(s.ux, s.uy, s.uz);
     vZ.set(s.tx, s.ty, s.tz);
@@ -1999,6 +2062,7 @@ export function buildTrackAndEnvironment(
   const pillarStep = 14;
   for (let i = 0; i < n; i += pillarStep) {
     const s = samples[i];
+    if (isJumpGapSegment(s.s)) continue;
     let blockedByLowerDeck = false;
     for (let j = 0; j < n; j += 3) {
       const other = samples[j];
