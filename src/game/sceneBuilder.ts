@@ -840,7 +840,7 @@ function buildBiomeScenery(
         textureWidth: reflectionResolution,
         textureHeight: reflectionResolution,
         clipBias: 0.003,
-        alpha: 0.9,
+        alpha: 0.84,
         waterNormals: waterSet.normalMap,
         sunDirection: new THREE.Vector3(-145, 58, -175).normalize(),
         sunColor: '#fff3d6',
@@ -854,7 +854,7 @@ function buildBiomeScenery(
       coastalWater.receiveShadow = true;
       const waterShader = coastalWater.material as THREE.ShaderMaterial;
       if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
-      if (waterShader.uniforms.alpha) waterShader.uniforms.alpha.value = 0.9;
+      if (waterShader.uniforms.alpha) waterShader.uniforms.alpha.value = 0.84;
       waterShader.transparent = true;
       waterShader.depthWrite = false;
 
@@ -879,7 +879,7 @@ function buildBiomeScenery(
       seaGeo.rotateX(-Math.PI / 2);
       const fallbackSeaMat = waterMat.clone();
       fallbackSeaMat.transparent = true;
-      fallbackSeaMat.opacity = 0.9;
+      fallbackSeaMat.opacity = 0.84;
       fallbackSeaMat.depthWrite = false;
       const seaMesh = new THREE.Mesh(seaGeo, fallbackSeaMat);
       seaMesh.position.set(225, 0.08, 0);
