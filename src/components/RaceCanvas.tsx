@@ -1682,16 +1682,19 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.playLand();
           const p = getPrimaryKart();
           if (p) {
-            for (let k = 0; k < 8; k++) {
+            const landingStrength = events.playerLandingImpact;
+            const landingParticles = 6 + Math.round(landingStrength * 10);
+            for (let k = 0; k < landingParticles; k++) {
+              const spread = 1.2 + landingStrength * 0.9;
               spawnParticle(
-                p.worldX + (Math.random() - 0.5) * 1.6,
-                p.worldY + 0.25,
-                p.worldZ + (Math.random() - 0.5) * 1.6,
-                (Math.random() - 0.5) * 6,
-                2 + Math.random() * 2.5,
-                (Math.random() - 0.5) * 6,
-                '#fbbf24',
-                0.35,
+                p.worldX + (Math.random() - 0.5) * spread,
+                p.worldY + 0.22,
+                p.worldZ + (Math.random() - 0.5) * spread,
+                (Math.random() - 0.5) * (4 + landingStrength * 4),
+                1.4 + Math.random() * (1.4 + landingStrength * 2),
+                (Math.random() - 0.5) * (4 + landingStrength * 4),
+                landingStrength > 0.65 ? '#fbbf24' : '#cbd5e1',
+                0.28 + landingStrength * 0.18,
               );
             }
           }
@@ -2317,7 +2320,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.flameRight.visible = boosting;
         if (boosting) {
           const flicker = 0.88 + Math.sin(animClock * (starActive ? 32 : 40)) * 0.24;
-          const flameLength = tripleBoostActive ? 1.2 : starActive ? 1.14 : 1;
+          const baseFlameLength = tripleBoostActive ? 1.2 : starActive ? 1.14 : 1;
+          const speedStretch =
+            THREE.MathUtils.clamp((Math.abs(kart.speed) - 24) / 36, 0, 1) * 0.28;
+          const shiftPulse = kart.gearShiftTimer > 0 ? 0.08 : 0;
+          const flameLength = baseFlameLength + speedStretch + shiftPulse;
           rig.flameLeft.scale.set(1, flicker, flameLength);
           rig.flameRight.scale.set(1, flicker, flameLength);
           if (spawnParticles && Math.random() < 0.6) {
