@@ -41,28 +41,45 @@ export interface KartRig {
 
 
 const KART_MODEL_URLS: Record<KartBodyStyle, string> = {
-  formula: new URL('../assets/models/karts/formula.glb', import.meta.url).href,
-  sport: new URL('../assets/models/karts/sport.glb', import.meta.url).href,
-  buggy: new URL('../assets/models/karts/buggy.glb', import.meta.url).href,
+  formula: new URL('../assets/models/karts/formula.glb.gz', import.meta.url).href,
+  sport: new URL('../assets/models/karts/sport.glb.gz', import.meta.url).href,
+  buggy: new URL('../assets/models/karts/buggy.glb.gz', import.meta.url).href,
 };
 const kartModelLoader = new GLTFLoader();
 const kartModelCache = new Map<KartBodyStyle, Promise<THREE.Group | null>>();
 
-function loadKartModel(style: KartBodyStyle): Promise<THREE.Group | null> {
+async function loadKartModel(style: KartBodyStyle): Promise<THREE.Group | null> {
   const cached = kartModelCache.get(style);
   if (cached) return cached;
 
-  const pending = kartModelLoader.loadAsync(KART_MODEL_URLS[style])
-    .then((gltf) => {
+  const pending = (async () => {
+    try {
+      const response = await fetch(KART_MODEL_URLS[style], { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`HTTP ${response.status} loading ${style} kart`);
+
+      const compressed = await response.arrayBuffer();
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('This browser does not support gzip decompression; use procedural kart fallback.');
+      }
+
+      const decompressedStream = new Blob([compressed])
+        .stream()
+        .pipeThrough(new DecompressionStream('gzip'));
+      const glbBytes = await new Response(decompressedStream).arrayBuffer();
+
+      const gltf = await kartModelLoader.parseAsync(
+        glbBytes,
+        new URL('.', KART_MODEL_URLS[style]).href,
+      );
       const model = new THREE.Group();
       model.name = `TurboDash_Kart_${style}`;
       model.add(gltf.scene);
       return model;
-    })
-    .catch((error: unknown) => {
+    } catch (error) {
       console.warn(`[TurboDash] GLB kart unavailable (${style}); using procedural fallback.`, error);
       return null;
-    });
+    }
+  })();
 
   kartModelCache.set(style, pending);
   return pending;
