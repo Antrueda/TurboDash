@@ -3,7 +3,7 @@ import * as THREE from 'three';
 export const RIVER_WATER_HALF_WIDTH = 8.5;
 export const RIVER_BANK_HALF_WIDTH = 26;
 export const RIVER_TERRAIN_BANK_HALF_WIDTH = 52;
-export const RIVER_BED_TARGET_Y = -0.56;
+export const RIVER_BED_TARGET_Y = -1.65;
 export const COASTAL_WATER_LEVEL = 0.085;
 export const RIVER_WATER_LEVEL = COASTAL_WATER_LEVEL;
 
@@ -118,7 +118,7 @@ export function buildRiverBedGeometry(
   isNight = false,
 ): THREE.BufferGeometry {
   const path = curve.getSpacedPoints(segments);
-  const rowOffsets = [-1, -0.72, -0.42, 0.42, 0.72, 1];
+  const rowOffsets = [-1, -0.82, -0.64, -0.44, -0.22, 0, 0.22, 0.44, 0.64, 0.82, 1];
   const columns = rowOffsets.length;
   const positions: number[] = [];
   const uvs: number[] = [];
