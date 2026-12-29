@@ -25,17 +25,26 @@ crédito visible solicitado para el uso de ese API.
 
 ## Karts y materiales PBR
 
-Las carrocerías jugables actuales se construyen con geometría procedural de Three.js (no se
-redistribuye un modelo de terceros). El rediseño añade:
+Las carrocerías principales ahora se entregan como tres modelos GLB originales y optimizados,
+creados para Turbo Dash y guardados comprimidos en gzip:
 
-- **Fórmula:** nariz más afilada, alerón de dos planos, halo y tomas laterales.
-- **Deportivo GT:** laterales esculpidos, cabina/canopy más envolvente y parrilla frontal.
-- **Buggy:** jaula tubular completa, ruedas de mayor tamaño y focos de rally.
+| Modelo | Archivo | Características |
+|---|---|---|
+| Fórmula | `src/assets/models/karts/formula.glb.gz` | Nariz afilada, alerones de dos planos, halo y cockpit |
+| Deportivo GT | `src/assets/models/karts/sport.glb.gz` | Carrocería ancha, canopy envolvente, faldones y parrilla |
+| Buggy | `src/assets/models/karts/buggy.glb.gz` | Jaula tubular, despeje alto, focos de rally y neumáticos grandes |
 
-La livery conserva los colores elegidos por el jugador y se apoya en un conjunto PBR compartido:
-albedo metálico con partículas, normal y roughness de pintura; tejido de carbono; caucho con
-dibujo de bloques, canales de drenaje y sipes. Se generan mapas de respaldo localmente para que
-las texturas de los karts no dependan de una conexión externa.
+Cada GLB tiene cuatro nodos de rueda independientes: `Wheel_FL`, `Wheel_FR`, `Wheel_RL` y
+`Wheel_RR`. El rig los conecta al sistema existente de dirección, giro, suspensión y caída de
+rueda. Los materiales están nombrados (`Paint`, `Accent`, `Carbon`, `Glass`, `Rubber`,
+`Rim`, `Brake`, etc.) para que el juego pueda sustituirlos por los materiales del jugador y
+mantener la personalización de colores, pintura metalizada, carbono y neumáticos PBR.
+
+Los GLB se descomprimen de forma asíncrona con la API gzip del navegador. La geometría
+procedural permanece visible hasta que el modelo termina de cargar y también sirve como respaldo
+si falla la descarga, el navegador no admite descompresión gzip o falta un nodo de rueda.
+El piloto, sus brazos, manos, volante, animaciones de conducción y efectos siguen gestionados
+por el rig existente, sin quedar bloqueados dentro de una malla estática.
 
 ### Poly Haven — Rubberized Track
 
