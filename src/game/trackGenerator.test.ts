@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateRandomTrackBlueprint } from './trackGenerator';
+import { buildCustomTrack } from './tracks';
+import type { TrackBiome, TrackRouteStyle } from './types';
+
+test('Epic generated circuits are larger and expose more control points than long circuits', () => {
+  const long = generateRandomTrackBlueprint({
+    seed: 442,
+    lengthPreset: 'long',
+    biome: 'coastal_day',
+    routeStyle: 'classic',
+  });
+  const epic = generateRandomTrackBlueprint({
+    seed: 442,
+    lengthPreset: 'epic',
+    biome: 'coastal_day',
+    routeStyle: 'classic',
+  });
+
+  const longTrack = buildCustomTrack(long);
+  const epicTrack = buildCustomTrack(epic);
+  assert.equal(epic.points.length, 18);
+  assert.ok(epicTrack.totalLength > longTrack.totalLength);
+});
+
+test('Route archetypes create the expected tunnel and mandatory-jump features', () => {
+  const cases: Array<{
+    style: TrackRouteStyle;
+    expectsTunnel: boolean;
+    expectsJump: boolean;
+  }> = [
+    { style: 'classic', expectsTunnel: false, expectsJump: false },
+    { style: 'mountain', expectsTunnel: false, expectsJump: true },
+    { style: 'spiral', expectsTunnel: false, expectsJump: true },
+    { style: 'underground', expectsTunnel: true, expectsJump: true },
+    { style: 'hybrid', expectsTunnel: true, expectsJump: true },
+  ];
+
+  for (const entry of cases) {
+    const blueprint = generateRandomTrackBlueprint({
+      seed: 77,
+      lengthPreset: 'long',
+      biome: 'volcanic_dusk',
+      routeStyle: entry.style,
+      chaosLevel: 'calm',
+    });
+    const track = buildCustomTrack(blueprint);
+    assert.equal(track.routeStyle, entry.style);
+    assert.equal((track.tunnels?.length ?? 0) > 0, entry.expectsTunnel);
+    assert.equal((track.jumpGates?.length ?? 0) > 0, entry.expectsJump);
+
+    for (const gate of track.jumpGates ?? []) {
+      assert.ok(gate.gapEndS > gate.gapStartS);
+      assert.ok(
+        track.ramps.some((ramp) => ramp.id === `${gate.id}-takeoff`),
+        `Mandatory gap ${gate.id} must have a paired take-off ramp`,
+      );
+    }
+  }
+});
+
+test('All five biomes select matching landscape palettes and preserve the route style', () => {
+  const biomes: TrackBiome[] = [
+    'coastal_day',
+    'starry_night',
+    'volcanic_dusk',
+    'alpine_snow',
+    'tropical_dawn',
+  ];
+  const expectedLandscapes = [
+    'coastal-river-valley',
+    'starry-highlands',
+    'volcanic-caldera',
+    'alpine-snowfields',
+    'tropical-jungle',
+  ] as const;
+
+  biomes.forEach((biome, index) => {
+    const blueprint = generateRandomTrackBlueprint({
+      seed: 500 + index,
+      biome,
+      routeStyle: 'hybrid',
+      landscapeStyle: 'random',
+    });
+    const track = buildCustomTrack(blueprint);
+    assert.equal(track.biome, biome);
+    assert.ok(
+      [expectedLandscapes[index], ...(
+        biome === 'coastal_day' ? ['coastal-cliffs', 'green-meadow'] :
+        biome === 'starry_night' ? ['crater-ridges', 'misty-highlands'] :
+        biome === 'alpine_snow' ? ['misty-highlands', 'starry-highlands'] :
+        biome === 'tropical_dawn' ? ['green-meadow', 'coastal-river-valley'] :
+        ['crater-ridges']
+      )].includes(track.landscapeStyle as never),
+      `Expected a compatible landscape for ${biome}, got ${track.landscapeStyle}`,
+    );
+    assert.equal(track.routeStyle, 'hybrid');
+  });
+});
+
+test('Seeded track generation is deterministic across biome, route, and obstacle layout', () => {
+  const options = {
+    seed: 20261229,
+    lengthPreset: 'epic' as const,
+    biome: 'alpine_snow' as const,
+    routeStyle: 'underground' as const,
+    chaosLevel: 'lively' as const,
+    weather: 'dynamic' as const,
+  };
+  assert.deepEqual(
+    generateRandomTrackBlueprint(options),
+    generateRandomTrackBlueprint(options),
+  );
+});
