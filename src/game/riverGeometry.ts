@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
-export const RIVER_WATER_HALF_WIDTH = 8.5;
-export const RIVER_BANK_HALF_WIDTH = 26;
-export const RIVER_TERRAIN_BANK_HALF_WIDTH = 52;
-export const RIVER_BED_TARGET_Y = -1.65;
+export const RIVER_WATER_HALF_WIDTH = 9.5;
+export const RIVER_BANK_HALF_WIDTH = 48;
+export const RIVER_TERRAIN_BANK_HALF_WIDTH = 56;
+export const RIVER_BED_TARGET_Y = -2.25;
 export const COASTAL_WATER_LEVEL = 0.085;
 export const RIVER_WATER_LEVEL = COASTAL_WATER_LEVEL;
 
@@ -33,7 +33,7 @@ export function getRiverChannelInfluence(
   return 1 - smoothstep(waterHalfWidth, bankHalfWidth, d);
 }
 
-/** Carves a smooth, shallow valley into the decorative terrain around the river. */
+/** Carves a deeper, smoothly sloped valley into the terrain around the river. */
 export function getRiverChannelTerrainHeight(
   baseHeight: number,
   worldX: number,
@@ -118,7 +118,7 @@ export function buildRiverBedGeometry(
   isNight = false,
 ): THREE.BufferGeometry {
   const path = curve.getSpacedPoints(segments);
-  const rowOffsets = [-1, -0.82, -0.64, -0.44, -0.22, 0, 0.22, 0.44, 0.64, 0.82, 1];
+  const rowOffsets = [-1, -0.88, -0.75, -0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.88, 1];
   const columns = rowOffsets.length;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -145,7 +145,7 @@ export function buildRiverBedGeometry(
 
       positions.push(x, channelY + 0.018, z);
       uvs.push(travelled / 24, column / (columns - 1));
-      const bankEdgeFade = 1 - smoothstep(16, RIVER_BANK_HALF_WIDTH, distance);
+      const bankEdgeFade = 1 - smoothstep(34, RIVER_BANK_HALF_WIDTH, distance);
       const coastFade = getRiverCoastFade(x, isNight);
       colors.push(1, 1, 1, opacity * bankEdgeFade * coastFade);
     }
@@ -167,19 +167,23 @@ export function buildRiverBedGeometry(
   return geometry;
 }
 
-/** Builds a true horizontal ribbon instead of a globally flattened TubeGeometry. */
+/** Builds a horizontal river ribbon with shallow-to-deep color and alpha variation. */
 export function buildRiverSurfaceGeometry(
   curve: THREE.Curve<THREE.Vector3>,
   segments = 160,
   isNight = false,
 ): THREE.BufferGeometry {
   const path = curve.getSpacedPoints(segments);
-  const columns = 2;
+  const crossSection = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1];
+  const columns = crossSection.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
   let travelled = 0;
+
+  const deepColor = new THREE.Color(isNight ? '#062b4b' : '#075078');
+  const shallowColor = new THREE.Color(isNight ? '#236584' : '#38a9bd');
 
   for (let i = 0; i < path.length; i++) {
     const point = path[i];
@@ -189,23 +193,33 @@ export function buildRiverSurfaceGeometry(
     const sideZ = tangent.x;
     const progress = i / segments;
     const halfWidth = RIVER_WATER_HALF_WIDTH * getRiverWidthScale(progress);
-    const opacity = getRiverSourceOpacity(progress)
+    const endOpacity = getRiverSourceOpacity(progress)
       * (isNight ? getRiverMouthOpacity(progress, true) : getRiverCoastFade(point.x, false));
 
     for (let column = 0; column < columns; column++) {
-      const side = column === 0 ? -1 : 1;
+      const lateral = crossSection[column];
+      const edgeAmount = smoothstep(0.22, 1, Math.abs(lateral));
+      const vertexColor = deepColor.clone().lerp(shallowColor, edgeAmount);
+      const edgeFade = 1 - 0.18 * smoothstep(0.78, 1, Math.abs(lateral));
       positions.push(
-        point.x + sideX * halfWidth * side,
+        point.x + sideX * halfWidth * lateral,
         RIVER_WATER_LEVEL,
-        point.z + sideZ * halfWidth * side,
+        point.z + sideZ * halfWidth * lateral,
       );
-      uvs.push(travelled / 24, column);
-      colors.push(1, 1, 1, opacity);
+      uvs.push(travelled / 24, (lateral + 1) * 0.5);
+      colors.push(
+        vertexColor.r,
+        vertexColor.g,
+        vertexColor.b,
+        endOpacity * edgeFade,
+      );
     }
   }
 
   for (let row = 0; row < path.length - 1; row++) {
-    addQuadIndices(indices, row, 0, columns);
+    for (let column = 0; column < columns - 1; column++) {
+      addQuadIndices(indices, row, column, columns);
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
