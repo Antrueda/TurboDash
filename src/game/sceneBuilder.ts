@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyShallowWaterCaustics, type WaterCausticsController } from './waterCaustics';
 import {
   buildRiverBedGeometry,
@@ -49,6 +50,39 @@ function pseudoRand(seed: number): number {
   const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453123;
   return s - Math.floor(s);
 }
+// Low-resolution CC0 models from Poly Haven are loaded in the background and cached.
+// If an external asset is unavailable, all handcrafted scenery remains as fallback.
+const POLY_HAVEN_MODELS: Record<string, string> = {
+  fern_02: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf',
+  anthurium_botany_01: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/anthurium_botany_01/anthurium_botany_01_1k.gltf',
+  boulder_01: 'https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf',
+};
+const polyHavenModelCache = new Map<string, Promise<THREE.Group | null>>();
+const polyHavenLoader = new GLTFLoader();
+
+function loadPolyHavenModel(assetId: string): Promise<THREE.Group | null> {
+  const cached = polyHavenModelCache.get(assetId);
+  if (cached) return cached;
+  const url = POLY_HAVEN_MODELS[assetId];
+  if (!url) return Promise.resolve(null);
+  const pending = polyHavenLoader.loadAsync(url).then((gltf) => {
+    const root = new THREE.Group();
+    root.add(gltf.scene);
+    root.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return root;
+  }).catch((error: unknown) => {
+    console.warn(`[TurboDash] Optional Poly Haven asset unavailable: ${assetId}`, error);
+    return null;
+  });
+  polyHavenModelCache.set(assetId, pending);
+  return pending;
+}
+
 
 function createBuildingTexture(maxAnisotropy: number, isNight: boolean, baseColor: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -599,7 +633,7 @@ function buildBiomeScenery(
 
   const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
   const hasRiverChannel = landscapeStyle === 'coastal-river-valley';
-  const hasCoastline = track.biome === 'coastal_day' || track.biome === 'tropical_dawn';
+  const hasCoastline = track.biome === 'coastal_day';
   const tunnels: TunnelSectionDef[] = track.tunnels ?? [];
   const maxTrackExtent = samples.reduce(
     (max, sample) => Math.max(max, Math.abs(sample.x), Math.abs(sample.z)),
@@ -688,6 +722,46 @@ function buildBiomeScenery(
       if (dx * dx + dz * dz < cSq) return false;
     }
     return true;
+  };
+  const addPolyHavenScatter = (assetId: string, count: number, targetHeight: number, seed: number) => {
+    const placements: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
+    for (let idx = 0; idx < count * 3 && placements.length < count; idx++) {
+      const angle = (idx + seed * 0.13) * 2.399963;
+      const radius = maxTrackExtent + 28 + (idx % 4) * 13;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 16)) continue;
+      placements.push({
+        x, z,
+        yaw: pseudoRand(seed + idx * 11) * Math.PI * 2,
+        scale: 0.82 + pseudoRand(seed + idx * 19) * 0.42,
+      });
+    }
+    if (placements.length === 0) return;
+    void loadPolyHavenModel(assetId).then((template) => {
+      if (!template || group.userData.turboDisposed) return;
+      placements.forEach((placement) => {
+        const model = template.clone(true);
+        model.position.set(0, 0, 0);
+        model.rotation.set(0, placement.yaw, 0);
+        model.scale.setScalar(1);
+        model.updateMatrixWorld(true);
+        const sourceBounds = new THREE.Box3().setFromObject(model);
+        const sourceSize = sourceBounds.getSize(new THREE.Vector3());
+        const scale = (targetHeight * placement.scale) / Math.max(sourceSize.y, 0.001);
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+        const bounds = new THREE.Box3().setFromObject(model);
+        model.position.set(placement.x, terrainHeightAt(placement.x, placement.z) - bounds.min.y, placement.z);
+        model.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            object.castShadow = !isSoftwareGl;
+            object.receiveShadow = true;
+          }
+        });
+        group.add(model);
+      });
+    });
   };
 
   let skyDomeMat: THREE.MeshBasicMaterial;
@@ -1370,8 +1444,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     const radius = 26 + Math.sqrt(i) * 14.5;
     const tx = Math.cos(angle) * radius;
     const tz = Math.sin(angle) * radius;
-    if (track.biome === 'volcanic_dusk') continue;
-    if (track.biome === 'coastal_day' && tx > 90) continue;
+    if (track.biome === 'volcanic_dusk' || track.biome === 'coastal_day' || track.biome === 'tropical_dawn' || track.biome === 'alpine_snow') continue;
     if (!isClearOfTrack(tx, tz, track.halfWidth + 8.5)) continue;
     const distRiverApprox = Math.abs((tz - 0.55 * tx) - 10);
     if (distRiverApprox < 16) continue;
@@ -1433,6 +1506,32 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   }
 
   // 3b. Trackside illuminated markers: clearer road edges and stronger night-racing depth.
+  if (track.biome === 'tropical_dawn') {
+    const canopyGeo = new THREE.SphereGeometry(1, 9, 7);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#1b7548', roughness: 0.88, vertexColors: true });
+    const canopyCount = isSoftwareGl ? 14 : 32;
+    const canopy = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyCount);
+    const canopyColors = ['#145c3a', '#237d4a', '#328d50', '#0d5135'];
+    for (let idx = 0; idx < canopyCount; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 26 + (idx % 5) * 11;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const groundY = terrainHeightAt(x, z);
+      dummy.position.set(x, groundY + 12 + (idx % 4) * 2.2, z);
+      dummy.rotation.set((idx % 3 - 1) * 0.08, idx * 0.71, idx % 2 ? 0.08 : -0.08);
+      dummy.scale.set(7 + (idx % 3), 2.2 + (idx % 2), 5.5 + (idx % 4) * 0.4);
+      dummy.updateMatrix();
+      canopy.setMatrixAt(idx, dummy.matrix);
+      canopy.setColorAt(idx, tmpColor.set(canopyColors[idx % canopyColors.length]));
+    }
+    canopy.instanceMatrix.needsUpdate = true;
+    if (canopy.instanceColor) canopy.instanceColor.needsUpdate = true;
+    canopy.computeBoundingSphere();
+    canopy.castShadow = !isSoftwareGl;
+    group.add(canopy);
+    disposables.push(canopyGeo, canopyMat);
+  }
   // Instanced meshes keep the extra scenery inexpensive on mobile GPUs.
   const markerCount = Math.min(56, Math.floor(samples.length / 7));
   const markerGeo = new THREE.CylinderGeometry(0.16, 0.23, 1.35, 6);
@@ -1479,6 +1578,17 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   disposables.push(markerGeo, markerMat, markerGlowGeo, markerGlowMat);
 
   // Biome-specific scenery silhouettes, instanced to keep draw calls low.
+  // Selected Poly Haven CC0 assets add real scanned forms without blocking the renderer.
+  if (track.biome === 'tropical_dawn') {
+    addPolyHavenScatter('fern_02', isSoftwareGl ? 2 : 7, 3.1, 313);
+    addPolyHavenScatter('anthurium_botany_01', isSoftwareGl ? 2 : 5, 2.3, 317);
+  } else if (track.biome === 'volcanic_dusk') {
+    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 3, 6.5, 809);
+  } else if (track.biome === 'alpine_snow') {
+    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 2, 5.2, 907);
+  } else if (track.biome === 'coastal_day') {
+    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 2, 4.2, 211);
+  }
   if (track.biome === 'coastal_day' || track.biome === 'tropical_dawn') {
     const palmEntries: Array<{ x: number; z: number; lean: number }> = [];
     const count = track.biome === 'tropical_dawn' ? 34 : 18;
@@ -1675,7 +1785,13 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
           { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
           { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
         ]
-      : [];
+      : track.biome === 'tropical_dawn'
+        ? [
+            { x: -118, z: -72, w: 15, h: 18, d: 15, color: '#647a4f' },
+            { x: 116, z: -88, w: 18, h: 25, d: 18, color: '#788d59' },
+            { x: -94, z: 96, w: 16, h: 21, d: 16, color: '#536f47' },
+          ]
+        : [];
 
   const roofMat = new THREE.MeshStandardMaterial({
     color: isNight ? '#38bdf8' : '#f8fafc',
@@ -1807,8 +1923,13 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   // 5. Giant Hot Wheels Mega Stunt Arches with Checkered & Neon Trim
   const archRingGeo = new THREE.TorusGeometry(22, 1.5, 14, 48, Math.PI);
   const archTrimGeo = new THREE.TorusGeometry(23.6, 0.42, 8, 48, Math.PI);
+  const archBiomeColor =
+    track.biome === 'starry_night' ? '#3455a4' :
+      track.biome === 'volcanic_dusk' ? '#692f34' :
+      track.biome === 'alpine_snow' ? '#a6d6e9' :
+      track.biome === 'tropical_dawn' ? '#167b50' : '#ff5a00';
   const archRingMat = new THREE.MeshPhysicalMaterial({
-    color: '#ff5a00',
+    color: archBiomeColor,
     roughness: 0.26,
     metalness: 0.14,
     clearcoat: 0.8,
@@ -1816,7 +1937,10 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     emissiveIntensity: isNight ? 0.45 : 0,
   });
   const archTrimMat = new THREE.MeshBasicMaterial({
-    color: isNight ? '#38bdf8' : '#fde047',
+    color: track.biome === 'volcanic_dusk' ? '#fb923c' :
+      track.biome === 'alpine_snow' ? '#ffffff' :
+      track.biome === 'tropical_dawn' ? '#a3e635' :
+      isNight ? '#38bdf8' : '#fde047',
   });
 
   const arch1 = new THREE.Group();
@@ -1834,6 +1958,87 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   const updateWaterCaustics = (time: number) => {
     waterCausticsControllers.forEach((controller) => controller.setTime(time));
   };
+  if (track.biome === 'volcanic_dusk' && track.routeStyle !== 'spiral' &&
+      isClearOfTrack(0, 0, track.halfWidth + 28)) {
+    const baseY = terrainHeightAt(0, 0);
+    const volcanoMat = new THREE.MeshStandardMaterial({ color: '#30242d', roughness: 0.96, metalness: 0.08 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: '#733d3b', roughness: 0.9, emissive: '#4b1716', emissiveIntensity: 0.22 });
+    const lavaMat = new THREE.MeshBasicMaterial({ color: '#ff6a22', toneMapped: false });
+    const wallGeo = new THREE.CylinderGeometry(13, 43, 50, 18, 1, true);
+    const wall = new THREE.Mesh(wallGeo, volcanoMat);
+    wall.position.set(0, baseY + 25, 0);
+    wall.castShadow = !isSoftwareGl;
+    wall.receiveShadow = true;
+    const rimGeo = new THREE.TorusGeometry(13, 2.3, 8, 32);
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, baseY + 50, 0);
+    const lavaGeo = new THREE.CircleGeometry(10.8, 32);
+    const lava = new THREE.Mesh(lavaGeo, lavaMat);
+    lava.rotation.x = -Math.PI / 2;
+    lava.position.set(0, baseY + 48.8, 0);
+    group.add(wall, rim, lava);
+    disposables.push(volcanoMat, rimMat, lavaMat, wallGeo, rimGeo, lavaGeo);
+  }
+
+  if (track.biome === 'alpine_snow') {
+    const peakGeo = new THREE.ConeGeometry(1, 1, 7);
+    const peakMat = new THREE.MeshStandardMaterial({ color: '#5a7181', roughness: 0.95 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: '#f3fbff', roughness: 0.86, emissive: '#cceeff', emissiveIntensity: 0.05 });
+    for (let idx = 0; idx < 9; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 32 + (idx % 4) * 13;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 15)) continue;
+      const baseY = terrainHeightAt(x, z);
+      const height = 30 + (idx % 4) * 12;
+      const width = 15 + (idx % 3) * 5;
+      const peak = new THREE.Mesh(peakGeo, peakMat);
+      peak.position.set(x, baseY + height * 0.5, z);
+      peak.scale.set(width, height, width);
+      peak.rotation.y = idx * 0.6;
+      const cap = new THREE.Mesh(peakGeo, snowMat);
+      cap.position.set(x, baseY + height * 0.83, z);
+      cap.scale.set(width * 0.74, height * 0.46, width * 0.74);
+      cap.rotation.y = idx * 0.6;
+      peak.castShadow = !isSoftwareGl;
+      cap.castShadow = !isSoftwareGl;
+      group.add(peak, cap);
+    }
+    disposables.push(peakGeo, peakMat, snowMat);
+    const iceGeo = new THREE.OctahedronGeometry(1, 0);
+    const iceMat = new THREE.MeshPhysicalMaterial({ color: '#bdefff', roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.72, clearcoat: 1, emissive: '#4aa8ce', emissiveIntensity: 0.16 });
+    for (let idx = 0; idx < 18; idx++) {
+      const angle = idx * 2.399963;
+      const radius = maxTrackExtent + 15 + (idx % 5) * 9;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 13)) continue;
+      const size = 1.4 + (idx % 4) * 0.55;
+      const crystal = new THREE.Mesh(iceGeo, iceMat);
+      crystal.position.set(x, terrainHeightAt(x, z) + size * 1.3, z);
+      crystal.scale.set(size * 0.72, size * 1.8, size * 0.72);
+      crystal.rotation.y = idx * 0.8;
+      group.add(crystal);
+    }
+    disposables.push(iceGeo, iceMat);
+  }
+
+  if (track.biome === 'starry_night') {
+    const planetGeo = new THREE.SphereGeometry(20, 24, 18);
+    const planetMat = new THREE.MeshStandardMaterial({ color: '#443f83', roughness: 0.86, metalness: 0.06, emissive: '#251e62', emissiveIntensity: 0.38 });
+    const planet = new THREE.Mesh(planetGeo, planetMat);
+    planet.position.set(-maxTrackExtent * 0.66, 78, -maxTrackExtent * 0.48);
+    const orbitGeo = new THREE.TorusGeometry(27, 0.8, 8, 64);
+    const orbitMat = new THREE.MeshBasicMaterial({ color: '#60a5fa', transparent: true, opacity: 0.72 });
+    const orbit = new THREE.Mesh(orbitGeo, orbitMat);
+    orbit.position.copy(planet.position);
+    orbit.rotation.set(0.32, 0.1, 0.55);
+    group.add(planet, orbit);
+    disposables.push(planetGeo, planetMat, orbitGeo, orbitMat);
+  }
+
   return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod, updateWaterCaustics };
 }
 
@@ -2568,6 +2773,7 @@ export function buildTrackAndEnvironment(
     updateTerrainLod,
     updateWaterCaustics,
     dispose: () => {
+      group.userData.turboDisposed = true;
       disposables.forEach((d) => d.dispose());
     },
   };
