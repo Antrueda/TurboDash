@@ -223,6 +223,24 @@ const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile>
     trackBlendDistance: 22, isCoastal: false,
     cliffAmplitude: 0, craterDepth: 0,
   },
+  'volcanic-caldera': {
+    seed: 809, baseHeight: 2.6, broadAmplitude: 9.2, middleAmplitude: 6.5,
+    detailAmplitude: 0.8, ridgeAmplitude: 7.2, trackClearance: 1.0,
+    trackBlendDistance: 24, isCoastal: false,
+    cliffAmplitude: 0, craterDepth: 7.2,
+  },
+  'alpine-snowfields': {
+    seed: 907, baseHeight: 8.5, broadAmplitude: 13.5, middleAmplitude: 7.2,
+    detailAmplitude: 0.55, ridgeAmplitude: 8.4, trackClearance: 1.0,
+    trackBlendDistance: 26, isCoastal: false,
+    cliffAmplitude: 0, craterDepth: 0,
+  },
+  'tropical-jungle': {
+    seed: 1009, baseHeight: 1.5, broadAmplitude: 5.8, middleAmplitude: 2.7,
+    detailAmplitude: 0.8, ridgeAmplitude: 1.4, trackClearance: 0.85,
+    trackBlendDistance: 23, isCoastal: true,
+    cliffAmplitude: 1.2, craterDepth: 0,
+  },
 };
 
 function sampleBaseLandscapeNoise(
