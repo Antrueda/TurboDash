@@ -31,6 +31,8 @@ import {
   WeatherMode,
 } from './game/types';
 
+const DEFAULT_TRACK = TRACKS.find((track) => track.id === 'caldera-roja') ?? TRACKS[0];
+
 const ACCESSIBILITY_STORAGE_KEY = 'turbopista_accessibility_v1';
 const PRESETS_STORAGE_KEY = 'turbopista_presets_v1';
 const CUSTOM_TRACK_LEGACY_KEY = 'turbopista_custom_track_v1';
@@ -157,8 +159,8 @@ export default function App() {
   const [phase, setPhase] = useState<GamePhase>(
     urlParams.autostart && !urlParams.roomCode ? 'playing' : 'title',
   );
-  const [selectedTrackId, setSelectedTrackId] = useState<string>(TRACKS[0].id);
-  const [selectedWeather, setSelectedWeather] = useState<WeatherMode>(TRACKS[0].defaultWeather);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(DEFAULT_TRACK.id);
+  const [selectedWeather, setSelectedWeather] = useState<WeatherMode>(DEFAULT_TRACK.defaultWeather);
   const [selectedPresetIndex, setSelectedPresetIndex] = useState<number>(0);
   const [player2PresetIndex, setPlayer2PresetIndex] = useState<number>(1);
   const [kartPresets, setKartPresets] = useState<KartPreset[]>(loadKartPresets);
@@ -597,7 +599,9 @@ export default function App() {
       biome: 'random',
       weather: 'random',
       chaosLevel: 'random',
-      lengthPreset: (['short', 'medium', 'long'] as const)[Math.floor(Math.random() * 3)],
+      landscapeStyle: 'random',
+      routeStyle: 'random',
+      lengthPreset: (['short', 'medium', 'long', 'epic'] as const)[Math.floor(Math.random() * 4)],
       authorName: author,
     });
     handleSaveCustomTrack(generated);
