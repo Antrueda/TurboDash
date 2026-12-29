@@ -238,7 +238,7 @@ const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile>
   'tropical-jungle': {
     seed: 1009, baseHeight: 1.5, broadAmplitude: 5.8, middleAmplitude: 2.7,
     detailAmplitude: 0.8, ridgeAmplitude: 1.4, trackClearance: 0.85,
-    trackBlendDistance: 23, isCoastal: true,
+    trackBlendDistance: 23, isCoastal: false,
     cliffAmplitude: 1.2, craterDepth: 0,
   },
 };
