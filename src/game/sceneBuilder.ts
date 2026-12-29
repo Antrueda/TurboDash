@@ -629,6 +629,7 @@ function buildBiomeScenery(
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
   const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
+  const reducedPropBudget = isSoftwareGl || isTouchDevice;
   const waterCausticsControllers: WaterCausticsController[] = [];
 
   const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
@@ -1580,14 +1581,14 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   // Biome-specific scenery silhouettes, instanced to keep draw calls low.
   // Selected Poly Haven CC0 assets add real scanned forms without blocking the renderer.
   if (track.biome === 'tropical_dawn') {
-    addPolyHavenScatter('fern_02', isSoftwareGl ? 2 : 7, 3.1, 313);
-    addPolyHavenScatter('anthurium_botany_01', isSoftwareGl ? 2 : 5, 2.3, 317);
+    addPolyHavenScatter('fern_02', reducedPropBudget ? 2 : 7, 3.1, 313);
+    addPolyHavenScatter('anthurium_botany_01', reducedPropBudget ? 2 : 5, 2.3, 317);
   } else if (track.biome === 'volcanic_dusk') {
-    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 3, 6.5, 809);
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 6.5, 809);
   } else if (track.biome === 'alpine_snow') {
-    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 2, 5.2, 907);
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 5.2, 907);
   } else if (track.biome === 'coastal_day') {
-    addPolyHavenScatter('boulder_01', isSoftwareGl ? 1 : 2, 4.2, 211);
+    addPolyHavenScatter('boulder_01', reducedPropBudget ? 1 : 2, 4.2, 211);
   }
   if (track.biome === 'coastal_day' || track.biome === 'tropical_dawn') {
     const palmEntries: Array<{ x: number; z: number; lean: number }> = [];
