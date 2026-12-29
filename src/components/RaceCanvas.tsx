@@ -442,6 +442,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     }));
     let particleCursor = 0;
     const boostTrailCooldowns = new Map<string, number>();
+    const surfaceTrailCooldowns = new Map<string, number>();
     const itemVisualStates = new Map<string, { item: ItemType; charges: number }>();
     const activeItemVisuals = new Map<string, ItemType>();
     let itemVisualsPrimed = false;
@@ -1745,6 +1746,53 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
 
       syncKartTransforms(true);
+
+      // Continuous surface feedback: twin spray from water, small sand plumes,
+      // and light grass dust. Cooldowns are per kart and reuse the particle pool.
+      for (const kart of raceState.karts) {
+        const cooldown = Math.max(0, (surfaceTrailCooldowns.get(kart.id) ?? 0) - dt);
+        const canEmitSurfaceTrail =
+          currentPhase === 'playing' &&
+          !kart.finished &&
+          !kart.airborne &&
+          kart.surfaceType !== 'track' &&
+          Math.abs(kart.speed) > 5 &&
+          cooldown <= 0;
+
+        if (!canEmitSurfaceTrail) {
+          surfaceTrailCooldowns.set(kart.id, cooldown);
+          continue;
+        }
+
+        const sample = sampleTrackAtS(activeTrack, kart.s);
+        const sideX = sample.rx;
+        const sideZ = sample.rz;
+        const interval = kart.surfaceType === 'water' ? 0.095 : kart.surfaceType === 'sand' ? 0.16 : 0.22;
+        surfaceTrailCooldowns.set(kart.id, interval);
+
+        const sprayColor =
+          kart.surfaceType === 'water' ? '#7dd3fc' :
+          kart.surfaceType === 'sand' ? '#d6b47c' : '#86efac';
+        const puffY = kart.surfaceType === 'water'
+          ? Math.max(kart.worldY + 0.25, 0.19)
+          : kart.worldY + 0.12;
+        const count = kart.surfaceType === 'water' ? 2 : 1;
+
+        for (let puff = 0; puff < count; puff++) {
+          const side = puff === 0 ? -1 : 1;
+          const speed = kart.surfaceType === 'water' ? 2.4 + Math.random() * 2.6 : 0.7 + Math.random() * 1.5;
+          spawnParticle(
+            kart.worldX - sample.tx * 0.75 + sideX * side * 0.62,
+            puffY,
+            kart.worldZ - sample.tz * 0.75 + sideZ * side * 0.62,
+            -sample.tx * speed * 0.35 + sideX * side * speed * 0.5,
+            kart.surfaceType === 'water' ? 2.0 + Math.random() * 2.6 : 0.8 + Math.random() * 1.2,
+            -sample.tz * speed * 0.35 + sideZ * side * speed * 0.5,
+            sprayColor,
+            kart.surfaceType === 'water' ? 0.34 : 0.28,
+          );
+        }
+      }
 
       // Short pooled streaks behind every boosting kart add speed feedback without
       // creating scene objects or allocating geometry during the frame loop.
