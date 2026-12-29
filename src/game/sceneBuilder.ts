@@ -6,6 +6,7 @@ import {
   buildRiverSurfaceGeometry,
   getDistanceToRiverPath,
   getRiverChannelTerrainHeight,
+  COASTAL_WATER_LEVEL,
   RIVER_TERRAIN_BANK_HALF_WIDTH,
 } from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
@@ -936,7 +937,7 @@ function buildBiomeScenery(
         fog: true,
       });
       coastalWater.rotation.x = -Math.PI / 2;
-      coastalWater.position.set(225, 0.085, 0);
+      coastalWater.position.set(225, COASTAL_WATER_LEVEL, 0);
       coastalWater.receiveShadow = true;
       const waterShader = coastalWater.material as THREE.ShaderMaterial;
       if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
@@ -968,7 +969,7 @@ function buildBiomeScenery(
       fallbackSeaMat.opacity = 0.84;
       fallbackSeaMat.depthWrite = false;
       const seaMesh = new THREE.Mesh(seaGeo, fallbackSeaMat);
-      seaMesh.position.set(225, 0.08, 0);
+      seaMesh.position.set(225, COASTAL_WATER_LEVEL, 0);
       group.add(seaMesh);
       disposables.push(fallbackSeaMat);
     }
