@@ -859,7 +859,15 @@ test('Missing a mandatory jump gap triggers automatic recovery with a stronger p
   const track = buildCustomTrack({ ...blueprint, jumpFractions: [0.42] });
   const gate = track.jumpGates![0];
   assert.ok(track.ramps.some((ramp) => ramp.id === `${gate.id}-takeoff`));
+  assert.equal(
+    track.ramps.some((ramp) => ramp.id !== `${gate.id}-takeoff` &&
+      Math.abs(ramp.s - gate.s) < 18),
+    false,
+    'Ordinary ramps must not overlap the mandatory jump approach',
+  );
 
+  // Deliberately remove the launch ramp to simulate a missed compulsory jump.
+  track.ramps = [];
   const state = createInitialRaceState(track, 0);
   state.countdown = 0;
   const player = state.karts.find((kart) => kart.playerSlot === 0)!;
