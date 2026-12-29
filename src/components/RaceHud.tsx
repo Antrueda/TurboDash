@@ -937,6 +937,21 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
               <button
                 type="button"
+                aria-label="Derrapar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.drift = true;
+                }}
+                onPointerUp={() => { inputRef.current.drift = false; }}
+                onPointerCancel={() => { inputRef.current.drift = false; }}
+                onLostPointerCapture={() => { inputRef.current.drift = false; }}
+                className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-slate-950/80 active:bg-purple-600 border-2 border-purple-400 text-white font-bold text-[10px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
+              >
+                Drift
+              </button>
+
+              <button
+                type="button"
                 aria-label={`Usar objeto: ${getItemLabel(hud.item, hud.itemCharges)}`}
                 onClick={triggerItem}
                 disabled={hud.item === 'none'}
