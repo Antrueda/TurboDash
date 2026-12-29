@@ -155,6 +155,22 @@ test('track-aware terrain respects deck clearance on the sampled road centreline
   assert.ok(height <= deckBottom - 0.7 + 1e-6);
 });
 
+test('terrain may dip below sea-level when needed to clear a strongly banked road edge', () => {
+  const trackHalfWidth = 8.5;
+  const roadY = 4.2;
+  const roadRightY = 0.38;
+  const deckBottom = roadY - Math.abs(roadRightY) * trackHalfWidth - 0.68;
+  const height = sampleTrackAwareTerrainHeight(0, 0, {
+    isNight: false,
+    landscapeStyle: 'green-meadow',
+    trackSamples: [{ x: 0, y: roadY, z: 0, ry: roadRightY }],
+    trackHalfWidth,
+  });
+
+  assert.ok(height < 0);
+  assert.ok(height <= deckBottom - 0.7 + 1e-6);
+});
+
 test('landscape profiles produce visibly different terrain elevations', () => {
   const common = {
     isNight: true,
