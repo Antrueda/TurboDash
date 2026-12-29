@@ -821,6 +821,52 @@ function buildBiomeScenery(
     disposables.push(trunkGeo, trunkMat, crown1Geo, crown2Geo, crown3Geo, crownMat);
   }
 
+  // 3b. Trackside illuminated markers: clearer road edges and stronger night-racing depth.
+  // Instanced meshes keep the extra scenery inexpensive on mobile GPUs.
+  const markerCount = Math.min(56, Math.floor(samples.length / 7));
+  const markerGeo = new THREE.CylinderGeometry(0.16, 0.23, 1.35, 6);
+  const markerMat = new THREE.MeshStandardMaterial({
+    color: isNight ? '#1e293b' : '#334155',
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+  const markerGlowGeo = new THREE.SphereGeometry(0.24, 8, 6);
+  const markerGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: isNight ? '#38bdf8' : '#f97316',
+    emissiveIntensity: isNight ? 1.8 : 0.55,
+    roughness: 0.35,
+  });
+  const roadsidePosts = new THREE.InstancedMesh(markerGeo, markerMat, markerCount * 2);
+  const roadsideLights = new THREE.InstancedMesh(markerGlowGeo, markerGlowMat, markerCount * 2);
+  for (let i = 0; i < markerCount; i++) {
+    const sample = samples[Math.floor((i / markerCount) * samples.length)];
+    for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
+      const side = sideIndex === 0 ? -1 : 1;
+      const idx = i * 2 + sideIndex;
+      const lateral = side * (track.halfWidth + 2.15);
+      const x = sample.x + sample.rx * lateral;
+      const y = sample.y + sample.ry * lateral;
+      const z = sample.z + sample.rz * lateral;
+      dummy.position.set(x, y + 0.68, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      roadsidePosts.setMatrixAt(idx, dummy.matrix);
+      dummy.position.set(x, y + 1.42, z);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      roadsideLights.setMatrixAt(idx, dummy.matrix);
+    }
+  }
+  roadsidePosts.instanceMatrix.needsUpdate = true;
+  roadsideLights.instanceMatrix.needsUpdate = true;
+  roadsidePosts.castShadow = !isSoftwareGl;
+  roadsidePosts.receiveShadow = true;
+  roadsideLights.frustumCulled = false;
+  group.add(roadsidePosts, roadsideLights);
+  disposables.push(markerGeo, markerMat, markerGlowGeo, markerGlowMat);
+
   // Coastal Palm Trees along the beach (day) OR Glowing Starlight Crystals (night)
   if (!isNight) {
     const palmPositions: Array<[number, number]> = [
