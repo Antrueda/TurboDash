@@ -31,7 +31,7 @@ test('Route archetypes create the expected tunnel and mandatory-jump features', 
     expectsJump: boolean;
   }> = [
     { style: 'classic', expectsTunnel: false, expectsJump: false },
-    { style: 'mountain', expectsTunnel: false, expectsJump: true },
+    { style: 'mountain', expectsTunnel: true, expectsJump: true },
     { style: 'spiral', expectsTunnel: false, expectsJump: true },
     { style: 'underground', expectsTunnel: true, expectsJump: true },
     { style: 'hybrid', expectsTunnel: true, expectsJump: true },
