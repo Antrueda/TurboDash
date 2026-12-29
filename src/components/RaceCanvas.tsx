@@ -343,6 +343,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -1027,6 +1028,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     const onFreeCameraContextMenu = (event: MouseEvent) => {
       if (freeCameraModeRef.current) event.preventDefault();
     };
+    const onFreeCameraBlur = () => {
+      freeCameraKeys.clear();
+      freeCameraDragging = false;
+    };
     window.addEventListener('keydown', onFreeCameraKeyDown, { passive: false });
     window.addEventListener('keyup', onFreeCameraKeyUp);
     renderer.domElement.addEventListener('pointerdown', onFreeCameraPointerDown);
@@ -1588,6 +1593,12 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         syncOnlineRaceState(dt, currentPhase);
       } else if (currentPhase === 'title') {
         stepRaceSimulation(raceState, inputRef.current, currentSettings, dt, true);
+      } else if (currentPhase === 'playing' && freeCameraModeRef.current) {
+        // Freeze local race simulation while the player inspects the scenery.
+        inputRef.current.useItemPressed = false;
+        inputRef.current.jumpPressed = false;
+        input2Ref.current.useItemPressed = false;
+        input2Ref.current.jumpPressed = false;
       } else if (currentPhase === 'playing') {
         const simInput =
           mode === 'local'
@@ -2377,6 +2388,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       renderer.domElement.removeEventListener('pointercancel', onFreeCameraPointerUp);
       renderer.domElement.removeEventListener('wheel', onFreeCameraWheel);
       renderer.domElement.removeEventListener('contextmenu', onFreeCameraContextMenu);
+      window.removeEventListener('blur', onFreeCameraBlur);
+      document.removeEventListener('visibilitychange', onFreeCameraBlur);
       freeCameraKeys.clear();
       if (trackScene) trackScene.dispose();
       if (disposeKartBase) disposeKartBase();
