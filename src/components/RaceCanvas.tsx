@@ -1190,6 +1190,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const pSample = sampleTrackAtS(activeTrack, kart.s);
       const isFirstPerson =
         currentSettings.cameraMode === 'first_person' && currentPhase !== 'gameover';
+      const driftBlend = THREE.MathUtils.clamp(kart.driftCharge / 2, 0, 1);
 
       if (currentPhase === 'gameover') {
         const backDist = 11.5;
@@ -1236,7 +1237,6 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
         // A restrained roll makes cornering weight visible without causing
         // motion sickness; reduced-camera-motion also softens the effect.
-        const driftBlend = THREE.MathUtils.clamp(kart.driftCharge / 2, 0, 1);
         const cameraMotionScale = currentSettings.reducedCameraMotion ? 0.22 : 1;
         // Keep the exit of a committed drift visible by looking into the slide.
         const driftCameraOffset = kart.driftDir * driftBlend * 0.58 * cameraMotionScale;
