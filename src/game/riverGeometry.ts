@@ -6,6 +6,8 @@ export const RIVER_TERRAIN_BANK_HALF_WIDTH = 56;
 export const RIVER_BED_TARGET_Y = -2.25;
 export const COASTAL_WATER_LEVEL = 0.085;
 export const RIVER_WATER_LEVEL = COASTAL_WATER_LEVEL;
+/** Water fades into the bank instead of ending as a flat, floating ribbon. */
+export const RIVER_WATER_FADE_HALF_WIDTH = 28;
 
 export interface RiverPathPoint {
   x: number;
@@ -184,6 +186,25 @@ export function getRiverChannelTerrainHeight(
   return THREE.MathUtils.lerp(baseHeight, RIVER_BED_TARGET_Y, influence);
 }
 
+/**
+ * Water height is derived from the exact channel height used by the terrain.
+ * It stays level in the deep centre, then sinks toward the sloped banks until
+ * it meets the terrain instead of hovering above it.
+ */
+export function getRiverWaterSurfaceHeight(
+  baseHeight: number,
+  worldX: number,
+  distance: number,
+  isNight = false,
+  worldZ = 0,
+): number {
+  const bedHeight = getRiverChannelTerrainHeight(baseHeight, worldX, distance, isNight, worldZ);
+  const channelInfluence =
+    getRiverChannelInfluence(distance) * getRiverCoastFade(worldX, isNight, worldZ);
+  const waterDepth = Math.max(0, RIVER_WATER_LEVEL - RIVER_BED_TARGET_Y) * channelInfluence;
+  return bedHeight + waterDepth;
+}
+
 /** Distance to a sampled polyline in the X/Z plane. */
 export function getDistanceToRiverPath(
   x: number,
@@ -346,14 +367,19 @@ export function buildRiverBedGeometry(
   return geometry;
 }
 
-/** Builds a horizontal river ribbon with shallow-to-deep color and alpha variation. */
+/**
+ * Builds a water surface that follows the carved river channel. The mesh
+ * extends to the terrain banks, but alpha and height both fade into the
+ * sloping ground so no flat water sheet floats above the landscape.
+ */
 export function buildRiverSurfaceGeometry(
   curve: THREE.Curve<THREE.Vector3>,
   segments = 160,
   isNight = false,
+  baseHeightAt: (x: number, z: number) => number = () => 0,
 ): THREE.BufferGeometry {
   const path = curve.getSpacedPoints(segments);
-  const crossSection = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1];
+  const crossSection = [-1, -0.88, -0.75, -0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.88, 1];
   const columns = crossSection.length;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -377,20 +403,28 @@ export function buildRiverSurfaceGeometry(
 
     for (let column = 0; column < columns; column++) {
       const lateral = crossSection[column];
-      const edgeAmount = smoothstep(0.22, 1, Math.abs(lateral));
+      const offset = lateral * RIVER_TERRAIN_BANK_HALF_WIDTH;
+      const x = point.x + sideX * offset;
+      const z = point.z + sideZ * offset;
+      const distance = Math.abs(offset);
+      const baseY = baseHeightAt(x, z);
+      const waterY = getRiverWaterSurfaceHeight(baseY, x, distance, isNight, z);
+      const channelInfluence =
+        getRiverChannelInfluence(distance) * getRiverCoastFade(x, isNight, z);
+      const widthScale = getRiverWidthScale(progress);
+      const fadeWidth = RIVER_WATER_FADE_HALF_WIDTH * widthScale;
+      const innerWaterWidth = RIVER_WATER_HALF_WIDTH * widthScale;
+      const shorelineFade = 1 - smoothstep(innerWaterWidth, fadeWidth, distance);
+      const edgeAmount = smoothstep(0.12, 0.85, Math.abs(lateral));
       const vertexColor = deepColor.clone().lerp(shallowColor, edgeAmount);
-      const edgeFade = 1 - 0.18 * smoothstep(0.78, 1, Math.abs(lateral));
-      positions.push(
-        point.x + sideX * halfWidth * lateral,
-        RIVER_WATER_LEVEL,
-        point.z + sideZ * halfWidth * lateral,
-      );
+
+      positions.push(x, waterY, z);
       uvs.push(travelled / 24, (lateral + 1) * 0.5);
       colors.push(
         vertexColor.r,
         vertexColor.g,
         vertexColor.b,
-        endOpacity * edgeFade,
+        endOpacity * channelInfluence * shorelineFade,
       );
     }
   }
