@@ -142,7 +142,7 @@ export function chooseTerrainLodTier(
   if (currentTier === 'medium') {
     return d < 140 ? 'high' : d > 390 ? 'low' : 'medium';
   }
-  return d < 140 ? 'high' : d < 330 ? 'medium' : 'low';
+  return d < 140 ? 'high' : d < 350 ? 'medium' : 'low';
 }
 
 /** Geometry resolution per tier; software rendering receives a smaller cap. */
