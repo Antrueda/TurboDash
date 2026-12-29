@@ -34,7 +34,7 @@ export interface SpeedParams {
 }
 
 export const TRACK_RAIL_CLEARANCE = 0.98;
-export const TERRAIN_DRIVE_LIMIT = 120;
+export const TERRAIN_DRIVE_LIMIT = 285;
 
 export interface KartSurfaceSample {
   type: KartSurfaceType;
@@ -92,7 +92,6 @@ export function sampleKartSurface(
   worldX: number,
   worldZ: number,
   lateral: number,
-  safeHalfWidth = track.halfWidth - 1.15,
 ): KartSurfaceSample {
   if (Math.abs(lateral) <= track.halfWidth + 1.0) {
     return { type: 'track', depth: 0, groundY: 0 };
@@ -494,6 +493,8 @@ export function stepRaceSimulation(
 
   for (const kart of state.karts) {
     const sample = sampleTrackAtS(track, kart.s);
+    const surfaceResponse = getKartSurfaceResponse(kart.surfaceType, kart.waterDepth);
+    const previousSurfaceType = kart.surfaceType;
 
     let steerInput = 0;
     let throttleOn = false;
@@ -549,7 +550,7 @@ export function stepRaceSimulation(
     }
 
     // Drift & Mini-Turbo mechanics (only while grounded)
-    if (!useAiDriver && !kart.airborne && driftHeld && kart.speed > speedParams.maxSpeed * 0.45 && Math.abs(steerInput) > 0.15) {
+    if (!useAiDriver && kart.surfaceType === 'track' && !kart.airborne && driftHeld && kart.speed > speedParams.maxSpeed * 0.45 && Math.abs(steerInput) > 0.15) {
       if (kart.driftDir === 0) {
         kart.driftDir = steerInput > 0 ? 1 : -1;
       }
@@ -599,6 +600,8 @@ export function stepRaceSimulation(
 
     if (ambientDemo) topSpeed = 28;
     if (kart.boostTimer > 0) topSpeed += speedParams.boostBonus;
+    topSpeed *= surfaceResponse.topSpeedMultiplier;
+    const surfaceAcceleration = weatherPhys.accelMult * surfaceResponse.accelerationMultiplier;
 
     if (kart.hitSlowTimer > 0 && kart.starTimer <= 0) {
       // Progressive deceleration curve instead of stopping the kart cold
@@ -606,15 +609,15 @@ export function stepRaceSimulation(
       if (kart.speed > hitFloor) {
         kart.speed = Math.max(hitFloor, kart.speed * Math.exp(-1.75 * dt));
       } else if (throttleOn) {
-        kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * weatherPhys.accelMult * dt);
+        kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * surfaceAcceleration * dt);
       }
     } else if (kart.boostTimer > 0) {
-      kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 2.2 * dt);
+      kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * dt);
     } else if (throttleOn) {
       if (kart.speed < topSpeed) {
         kart.speed = Math.min(
           topSpeed,
-          kart.speed + speedParams.accel * weatherPhys.accelMult * dt,
+          kart.speed + speedParams.accel * surfaceAcceleration * dt,
         );
       } else {
         kart.speed = Math.max(topSpeed, kart.speed - speedParams.accel * 0.65 * dt);
@@ -625,7 +628,7 @@ export function stepRaceSimulation(
         kart.speed - speedParams.accel * 1.6 * weatherPhys.brakeMult * dt,
       );
     } else {
-      kart.speed *= Math.exp(-1.8 * weatherPhys.brakeMult * dt);
+      kart.speed *= Math.exp(-(1.8 * weatherPhys.brakeMult + surfaceResponse.coastDrag) * dt);
       if (Math.abs(kart.speed) < 0.05) kart.speed = 0;
     }
 
@@ -646,7 +649,10 @@ export function stepRaceSimulation(
       }
     }
 
-    const turnRate = (kart.driftDir !== 0 ? 2.45 : 1.95) * (0.82 + 0.18 * weatherPhys.gripFactor);
+    const turnRate =
+      (kart.driftDir !== 0 ? 2.45 : 1.95) *
+      (0.82 + 0.18 * weatherPhys.gripFactor) *
+      surfaceResponse.handlingMultiplier;
     const speedFactor = Math.min(1, Math.abs(kart.speed) / 10);
     const effectiveTurn =
       kart.driftDir !== 0
@@ -662,7 +668,7 @@ export function stepRaceSimulation(
     kart.heading -= trackTurnAngle * 0.92;
 
     kart.smartAssistActive = false;
-    if (!useAiDriver && kartSmartSteering) {
+    if (!useAiDriver && kartSmartSteering && kart.surfaceType === 'track' && kart.jumpY < TRACK_RAIL_CLEARANCE) {
       const edgeRatio = Math.abs(kart.lateral) / safeHalfWidth;
       const nearEdge = edgeRatio > 0.8;
       const pushingOut =
@@ -685,16 +691,33 @@ export function stepRaceSimulation(
     const cornerLoad = !kart.airborne ? steerInput + kart.driftDir * 0.65 : 0;
     const assistSlipScale = kartSmartSteering && !useAiDriver ? 0.45 : 1.0;
     const wetSlipLat =
-      -cornerLoad * weatherPhys.lateralSlip * speedFactor * assistSlipScale * 6.5 * dt;
+      -cornerLoad *
+      weatherPhys.lateralSlip *
+      surfaceResponse.slipMultiplier *
+      speedFactor *
+      assistSlipScale *
+      6.5 *
+      dt;
     const dLat = Math.sin(kart.heading) * kart.speed * dt + wetSlipLat;
 
     const prevS = kart.s;
+    const previousLateral = kart.lateral;
     kart.s = ((kart.s + ds) % track.totalLength + track.totalLength) % track.totalLength;
     kart.lateral += dLat;
 
-    // Momentum penalty wall collision: scales speed bleed & camera stagger by impact angle & speed (never a hard stop)
-    const hitRightWall = kart.lateral > safeHalfWidth;
-    const hitLeftWall = kart.lateral < -safeHalfWidth;
+    // Guardrails remain solid unless a kart clears their top during a jump.
+    // Once outside, the kart can travel over the terrain instead of snapping
+    // back to the track-relative safe width every frame.
+    const canLeaveTrack = canKartCrossTrackRail(
+      previousLateral,
+      kart.lateral,
+      safeHalfWidth,
+      kart.jumpY,
+    );
+    const attemptedRightExit = previousLateral <= safeHalfWidth && kart.lateral > safeHalfWidth;
+    const attemptedLeftExit = previousLateral >= -safeHalfWidth && kart.lateral < -safeHalfWidth;
+    const hitRightWall = attemptedRightExit && !canLeaveTrack;
+    const hitLeftWall = attemptedLeftExit && !canLeaveTrack;
     if (hitRightWall || hitLeftWall) {
       kart.lateral = hitRightWall ? safeHalfWidth : -safeHalfWidth;
       const wallSign = hitRightWall ? 1 : -1;
@@ -739,7 +762,7 @@ export function stepRaceSimulation(
     // Jump Ramps & Vertical Gravity Physics
     let rampFloorY = 0;
     let onRampSlope = false;
-    for (const ramp of track.ramps) {
+    for (const ramp of kart.surfaceType === 'track' ? track.ramps : []) {
       const prevRelS = wrapDeltaS(prevS, ramp.s, track.totalLength);
       const relS = wrapDeltaS(kart.s, ramp.s, track.totalLength);
       const halfLen = ramp.length * 0.5;
@@ -812,7 +835,7 @@ export function stepRaceSimulation(
     kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 10 * dt);
 
     // Check boost pads (only when close to track surface)
-    if (kart.jumpY < 0.75) {
+    if (kart.surfaceType === 'track' && kart.jumpY < 0.75) {
       for (const pad of track.boostPads) {
         const distS = Math.abs(wrapDeltaS(kart.s, pad.s, track.totalLength));
         const distLat = Math.abs(kart.lateral - pad.lateral);
@@ -831,7 +854,7 @@ export function stepRaceSimulation(
     }
 
     // Check chaos hazard bumpers (progressive spin-out + slowdown instead of instant stop)
-    if (!ambientDemo && !kart.finished && kart.jumpY < 1.35 && track.hazards.length > 0) {
+    if (!ambientDemo && !kart.finished && kart.surfaceType === 'track' && kart.jumpY < 1.35 && track.hazards.length > 0) {
       for (const hz of track.hazards) {
         const distS = Math.abs(wrapDeltaS(kart.s, hz.s, track.totalLength));
         const dLat = kart.lateral - hz.lateral;
@@ -862,7 +885,7 @@ export function stepRaceSimulation(
     }
 
     // Check item boxes
-    if (!ambientDemo && !kart.finished && kart.jumpY < 2.2) {
+    if (!ambientDemo && !kart.finished && kart.surfaceType === 'track' && kart.jumpY < 2.2) {
       for (const box of state.itemBoxes) {
         if (box.cooldown > 0) continue;
         const distS = Math.abs(wrapDeltaS(kart.s, box.s, track.totalLength));
@@ -923,11 +946,34 @@ export function stepRaceSimulation(
       }
     }
 
-    // Update world coordinates including jumpY offset along track Up
+    // Re-evaluate ground contact after movement. On transition between the
+    // track and terrain, preserve the kart's world height and convert jumpY
+    // to the new local ground reference so it falls naturally onto the bank.
     const updatedSample = sampleTrackAtS(track, kart.s);
-    kart.worldX = updatedSample.x + updatedSample.rx * kart.lateral + updatedSample.ux * kart.jumpY;
-    kart.worldY = updatedSample.y + updatedSample.ry * kart.lateral + updatedSample.uy * kart.jumpY;
-    kart.worldZ = updatedSample.z + updatedSample.rz * kart.lateral + updatedSample.uz * kart.jumpY;
+    const trackGroundY = updatedSample.y + updatedSample.ry * kart.lateral;
+    const worldX = updatedSample.x + updatedSample.rx * kart.lateral;
+    const worldZ = updatedSample.z + updatedSample.rz * kart.lateral;
+    const offroadSurface = sampleKartSurface(track, worldX, worldZ, kart.lateral);
+    const nextSurfaceType = offroadSurface.type;
+    const nextGroundY = nextSurfaceType === 'track' ? trackGroundY : offroadSurface.groundY;
+    const previousGroundY = previousSurfaceType === 'track' ? trackGroundY : kart.surfaceGroundY;
+    const currentWorldHeight = previousGroundY + kart.jumpY;
+    kart.jumpY = Math.max(0, currentWorldHeight - nextGroundY);
+    if (kart.jumpY <= 0.02 && !onRampSlope) {
+      kart.jumpY = 0;
+      if (kart.jumpVy < 0) kart.jumpVy = 0;
+      kart.airborne = false;
+    }
+    kart.surfaceType = nextSurfaceType;
+    kart.waterDepth = offroadSurface.depth;
+    kart.surfaceGroundY = nextGroundY;
+    kart.worldX = worldX + updatedSample.ux * (nextSurfaceType === 'track' ? kart.jumpY : 0);
+    kart.worldY = nextGroundY + kart.jumpY;
+    kart.worldZ = worldZ + updatedSample.uz * (nextSurfaceType === 'track' ? kart.jumpY : 0);
+
+    if (kart === primaryPlayer && !ambientDemo && nextSurfaceType !== previousSurfaceType) {
+      events.playerSurfaceChanged = nextSurfaceType;
+    }
   }
 
   // Gentle kart-to-kart separation
