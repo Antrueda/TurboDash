@@ -20,7 +20,7 @@ import {
   worley,
 } from './textureNoise';
 
-export type SurfaceKind = 'track' | 'terrain' | 'water' | 'sand' | 'island';
+export type SurfaceKind = 'track' | 'terrain' | 'water' | 'sand' | 'island' | 'rock';
 
 export interface PbrTextureOptions {
   anisotropy?: number;
@@ -295,6 +295,32 @@ function getSurfaceSpec(kind: SurfaceKind, biome: TrackBiome): SurfaceSpec {
         roughness: [0.86, 1.0],
         repeat: [3, 3],
       };
+    case 'rock':
+      return night
+        ? {
+            base: '#34415d',
+            light: '#8290a8',
+            dark: '#1a2439',
+            accent: '#60a5fa',
+            speckle: 0.994,
+            seed: 97,
+            normalStrength: 15,
+            normalScale: 1.1,
+            roughness: [0.82, 0.99],
+            repeat: [8, 8],
+          }
+        : {
+            base: '#6b716c',
+            light: '#a2a08f',
+            dark: '#414d4d',
+            accent: '#d6c4a0',
+            speckle: 0.994,
+            seed: 107,
+            normalStrength: 15,
+            normalScale: 1.1,
+            roughness: [0.84, 1.0],
+            repeat: [8, 8],
+          };
     case 'track':
     default:
       return night
