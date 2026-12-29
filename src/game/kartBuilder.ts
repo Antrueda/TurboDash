@@ -26,6 +26,8 @@ export interface KartRig {
   wheelCenterZ: number;
   frontWheels: THREE.Group[];
   allWheels: THREE.Group[];
+  wheelPivots: THREE.Group[];
+  wheelRestY: number[];
   antennaTipMat: THREE.MeshStandardMaterial;
   dashGlowMat: THREE.MeshBasicMaterial;
   flameLeft: THREE.Mesh;
@@ -948,6 +950,8 @@ function buildKartRig(
 
   const frontWheels: THREE.Group[] = [];
   const allWheels: THREE.Group[] = [];
+  const wheelPivots: THREE.Group[] = [];
+  const wheelRestY: number[] = [];
   const lugMatrix = new THREE.Matrix4();
   const wheelCoords: Array<[number, number, number, boolean]> = [
     [-0.98, tireRadius, 0.96, true],
@@ -959,6 +963,8 @@ function buildKartRig(
   wheelCoords.forEach(([wx, wy, wz, isFront]) => {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wy, wz);
+    wheelPivots.push(pivot);
+    wheelRestY.push(wy);
     const spinGroup = new THREE.Group();
     const scale = isFront ? 1.0 : 1.14;
     spinGroup.scale.set(scale, scale, scale);
@@ -1072,6 +1078,8 @@ function buildKartRig(
     wheelCenterZ,
     frontWheels,
     allWheels,
+    wheelPivots,
+    wheelRestY,
     antennaTipMat,
     dashGlowMat,
     flameLeft,
