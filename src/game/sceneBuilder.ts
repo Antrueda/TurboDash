@@ -1359,14 +1359,19 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   const treeCandidates: Array<{ x: number; z: number; scale: number; tint: string }> = [];
   const pinePalette = isNight
     ? ['#0f3d3e', '#134e4a', '#1e3a5f']
-    : ['#15803d', '#16a34a', '#22c55e', '#166534'];
+    : track.biome === 'alpine_snow'
+      ? ['#1e3a5f', '#36566c', '#4b687b']
+      : track.biome === 'tropical_dawn'
+        ? ['#0f6a43', '#15803d', '#22a45e', '#166534']
+        : ['#15803d', '#16a34a', '#22c55e', '#166534'];
 
   for (let i = 0; i < 165; i++) {
     const angle = i * 2.39996;
     const radius = 26 + Math.sqrt(i) * 14.5;
     const tx = Math.cos(angle) * radius;
     const tz = Math.sin(angle) * radius;
-    if (!isNight && tx > 90) continue;
+    if (track.biome === 'volcanic_dusk') continue;
+    if (track.biome === 'coastal_day' && tx > 90) continue;
     if (!isClearOfTrack(tx, tz, track.halfWidth + 8.5)) continue;
     const distRiverApprox = Math.abs((tz - 0.55 * tx) - 10);
     if (distRiverApprox < 16) continue;
@@ -1661,14 +1666,16 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
         { x: 125, z: 76, w: 18, h: 24, d: 16, color: '#312e81' },
         { x: 0, z: -115, w: 24, h: 32, d: 18, color: '#1e293b' },
       ]
-    : [
-        { x: -130, z: -85, w: 18, h: 30, d: 18, color: '#ef4444' },
-        { x: -108, z: -96, w: 14, h: 20, d: 14, color: '#f59e0b' },
-        { x: -132, z: 70, w: 20, h: 36, d: 18, color: '#3b82f6' },
-        { x: -108, z: 86, w: 14, h: 20, d: 14, color: '#ec4899' },
-        { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
-        { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
-      ];
+    : track.biome === 'coastal_day'
+      ? [
+          { x: -130, z: -85, w: 18, h: 30, d: 18, color: '#ef4444' },
+          { x: -108, z: -96, w: 14, h: 20, d: 14, color: '#f59e0b' },
+          { x: -132, z: 70, w: 20, h: 36, d: 18, color: '#3b82f6' },
+          { x: -108, z: 86, w: 14, h: 20, d: 14, color: '#ec4899' },
+          { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
+          { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
+        ]
+      : [];
 
   const roofMat = new THREE.MeshStandardMaterial({
     color: isNight ? '#38bdf8' : '#f8fafc',
@@ -1736,7 +1743,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
 
   // Coastal Ferris Wheel Landmark on the day horizon
   let ferrisWheel: THREE.Group | null = null;
-  if (!isNight && isClearOfTrack(-126, 10, track.halfWidth + 14)) {
+  if (track.biome === 'coastal_day' && isClearOfTrack(-126, 10, track.halfWidth + 14)) {
     const fwBaseMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4, metalness: 0.3 });
     const fwRimMat = new THREE.MeshStandardMaterial({ color: '#ff5a00', roughness: 0.3 });
     const fwCarMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.3 });
