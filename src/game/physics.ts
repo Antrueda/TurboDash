@@ -954,8 +954,10 @@ export function stepRaceSimulation(
           events.playerMissedJump = true;
           events.playerRecovered = true;
         }
-        state.bannerText = '¡SALTO FALLIDO! · PENALIZACIÓN';
-        state.bannerTimer = 2.3;
+        if (kart.isPlayer && !ambientDemo) {
+          state.bannerText = '¡SALTO FALLIDO! · PENALIZACIÓN';
+          state.bannerTimer = 2.3;
+        }
         break;
       }
     }
