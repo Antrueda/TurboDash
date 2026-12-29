@@ -1208,24 +1208,36 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           kart.worldZ + dirZ * 15.0 + pSample.uz * (0.36 + pitchLift),
         );
       } else {
-        const backDist = 8.8;
-        const heightDist = 4.2;
+        // Give the chase camera a little more breathing room as speed rises.
+        const speedBlend = THREE.MathUtils.clamp(Math.abs(kart.speed) / 48, 0, 1);
+        const backDist = 8.8 + speedBlend * 0.85;
+        const heightDist = 4.2 + speedBlend * 0.28;
         const sinH = Math.sin(kart.heading);
         const cosH = Math.cos(kart.heading);
         const dirX = pSample.tx * cosH + pSample.rx * sinH;
         const dirY = pSample.ty * cosH + pSample.ry * sinH;
         const dirZ = pSample.tz * cosH + pSample.rz * sinH;
 
-        cam.up.set(0, 1, 0);
+        // A restrained roll makes cornering weight visible without causing
+        // motion sickness; reduced-camera-motion also softens the effect.
+        const cameraRoll = THREE.MathUtils.clamp(
+          kart.visualTilt * (currentSettings.reducedCameraMotion ? 0.035 : 0.14),
+          -0.04,
+          0.04,
+        );
+        cam.up
+          .set(0, 1, 0)
+          .addScaledVector(_vX.set(pSample.rx, pSample.ry, pSample.rz), -cameraRoll)
+          .normalize();
         tgtPos.set(
           kart.worldX - dirX * backDist + pSample.ux * heightDist,
           kart.worldY - dirY * backDist + pSample.uy * heightDist,
           kart.worldZ - dirZ * backDist + pSample.uz * heightDist,
         );
         tgtLook.set(
-          kart.worldX + dirX * 9.5 + pSample.ux * 1.4,
-          kart.worldY + dirY * 9.5 + pSample.uy * 1.4,
-          kart.worldZ + dirZ * 9.5 + pSample.uz * 1.4,
+          kart.worldX + dirX * (9.5 + speedBlend * 2.5) + pSample.ux * 1.4,
+          kart.worldY + dirY * (9.5 + speedBlend * 2.5) + pSample.uy * 1.4,
+          kart.worldZ + dirZ * (9.5 + speedBlend * 2.5) + pSample.uz * 1.4,
         );
       }
 
