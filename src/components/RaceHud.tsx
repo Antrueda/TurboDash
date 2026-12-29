@@ -203,6 +203,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <div data-testid="hud-speed" className="font-mono-num text-xs sm:text-sm font-bold text-amber-300">
                 {hud.speedKmh} km/h
               </div>
+              <span data-testid="hud-surface" className={`text-[9px] sm:text-[10px] font-black ${surfaceTextClass}`}>{surfaceLabel}</span>
             </div>
             <div
               role="progressbar"
@@ -321,6 +322,9 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <div className="font-mono-num text-xs sm:text-sm font-bold text-amber-300">
                 {p2.speedKmh} km/h
               </div>
+              <span data-testid="hud-surface-p2" className={`text-[9px] sm:text-[10px] font-black ${p2.surfaceType === 'water' ? 'text-sky-300' : p2.surfaceType === 'sand' ? 'text-amber-200' : p2.surfaceType === 'grass' ? 'text-lime-300' : 'text-emerald-300'}`}>
+                {p2.surfaceType === 'water' ? 'AGUA' : p2.surfaceType === 'sand' ? 'ARENA' : p2.surfaceType === 'grass' ? 'HIERBA' : 'PISTA'}
+              </span>
               <div className="font-display font-black text-lg sm:text-2xl leading-none text-amber-300 tabular-nums">
                 V{p2.lap}<span className="text-xs text-slate-300 font-bold">/{hud.totalLaps}</span>
               </div>
@@ -605,6 +609,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <span data-testid="hud-speed" className="font-mono-num text-amber-300 font-bold">
               {hud.speedKmh} km/h
             </span>
+            <span data-testid="hud-surface" className={`font-black ${surfaceTextClass}`}>{surfaceLabel}</span>
             {accessibility.smartSteering && (
               <>
                 <span aria-hidden="true" className="text-slate-600">·</span>
