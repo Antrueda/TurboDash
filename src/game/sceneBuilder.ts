@@ -650,7 +650,6 @@ function buildBiomeScenery(
   // geometry variants; the nearest camera chooses which one is rendered.
   // During local split-screen both cameras contribute to the nearest distance.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const protectedRadius = terrainProtectedRadius;
   const terrainSize = 580;
   const sectorCount = 4;
   const sectorSize = terrainSize / sectorCount;
@@ -731,7 +730,6 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     maxX: number;
     minZ: number;
     maxZ: number;
-    flat: boolean;
     hasRiverChannel: boolean;
     currentTier: TerrainLodTier;
     meshes: Partial<Record<TerrainLodTier, THREE.Mesh>>;
@@ -888,7 +886,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
         disposables.push(geometry);
       }
 
-      terrainSectors.push({ minX, maxX, minZ, maxZ, flat: false, hasRiverChannel: sectorHasRiverChannel, currentTier: initialTier, meshes });
+      terrainSectors.push({ minX, maxX, minZ, maxZ, hasRiverChannel: sectorHasRiverChannel, currentTier: initialTier, meshes });
     }
   }
   disposables.push(terrainMat);
@@ -2204,7 +2202,7 @@ export function buildTrackAndEnvironment(
     guideArrowsGroup,
     boostMaterials,
     hazardMeshes,
-    waterMaterial: hasRiverChannel ? waterMat : null,
+    waterMaterial,
     coastalWater,
     ferrisWheel,
     deckMat,
