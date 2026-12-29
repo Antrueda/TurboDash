@@ -29,6 +29,21 @@ Supported image extensions: `.webp`, `.png`, `.jpg`, `.jpeg`.
 
 Albedo uses sRGB. Normal, roughness and AO maps are loaded as non-colour data. The road geometry mirrors its UV attribute into `uv2` so the AO channel can be sampled by three.js.
 
+## Terrain layers and river banks
+
+The terrain shader can blend procedural grass with slope-driven rock and riverbank sand. Optional per-biome overrides are supported in the same folders:
+
+| Surface channel | Expected filename |
+| --- | --- |
+| Rock albedo | `rock_albedo.webp` |
+| Rock roughness | `rock_roughness.webp` |
+| Sand albedo | `sand_albedo.webp` |
+| Sand normal | `sand_normal.webp` |
+| Sand roughness | `sand_roughness.webp` |
+| Terrain AO | `terrain_ao.webp` |
+
+Rock albedo is blended onto steeper slopes, while sand is used for the damp transition beside the Pista Naranja river. Sand normal and roughness maps are also used by the riverbed material. These are optional; procedural maps remain the fallback. Prefer 1K or 2K textures and verify each asset's licence before adding it.
+
 ## Blendkit / former BlenderKit
 
 The site is now branded Blendkit. Check the licence shown on each individual asset before downloading. Its Royalty Free licence permits commercial use but has restrictions on reselling assets and on game assets being easily extractable; for this public-source repository, prefer assets explicitly marked **CC0**. Do not assume every free-library asset is CC0.
