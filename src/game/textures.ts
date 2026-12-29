@@ -328,14 +328,29 @@ function getSurfaceSpec(kind: SurfaceKind, biome: TrackBiome): SurfaceSpec {
           };
     case 'track':
     default:
+      if (volcanic) return {
+        base: '#612d35', light: '#c45a35', dark: '#2c202c', accent: '#fb923c',
+        seed: 181, normalStrength: 15, normalScale: 0.95,
+        roughness: [0.72, 0.94], repeat: [1, 1],
+      };
+      if (snow) return {
+        base: '#82bcd5', light: '#e8f8ff', dark: '#376982', accent: '#ffffff',
+        seed: 191, normalStrength: 10, normalScale: 0.82,
+        roughness: [0.62, 0.9], repeat: [1, 1],
+      };
+      if (tropical) return {
+        base: '#087c68', light: '#34d399', dark: '#064e49', accent: '#bef264',
+        seed: 197, normalStrength: 11, normalScale: 0.86,
+        roughness: [0.7, 0.94], repeat: [1, 1],
+      };
       return night
         ? {
-            base: '#c2410c', light: '#ff6b1a', dark: '#7c2d12',
+            base: '#16356c', light: '#38bdf8', dark: '#0b173b', accent: '#bae6fd',
             seed: 29, normalStrength: 12, normalScale: 0.9,
-            roughness: [0.8, 1.0], repeat: [1, 1],
+            roughness: [0.74, 0.96], repeat: [1, 1],
           }
         : {
-            base: '#dc4405', light: '#ff781f', dark: '#9a3412',
+            base: '#dc4405', light: '#ff781f', dark: '#9a3412', accent: '#ffb36b',
             seed: 23, normalStrength: 12, normalScale: 0.9,
             roughness: [0.8, 1.0], repeat: [1, 1],
           };
@@ -356,21 +371,23 @@ function buildTrackAlbedoCanvas(biome: TrackBiome, size: number): HTMLCanvasElem
   ctx.save();
   ctx.scale(scale, scale);
 
-  // Rich anodized Hot Wheels metallic-orange plastic gradient
+  // Each biome gets its own molded-plastic racing surface while retaining
+  // the glossy toy-track finish and the same readable racing-line details.
+  const trackPalette = biome === 'starry_night'
+    ? { edge: '#10234f', mid: '#1e4a91', highlight: '#38bdf8' }
+    : biome === 'volcanic_dusk'
+      ? { edge: '#321f2a', mid: '#8b3d37', highlight: '#fb923c' }
+      : biome === 'alpine_snow'
+        ? { edge: '#548ba7', mid: '#b9e4f5', highlight: '#f8fdff' }
+        : biome === 'tropical_dawn'
+          ? { edge: '#07564f', mid: '#0f9b7a', highlight: '#6ee7b7' }
+          : { edge: '#a83208', mid: '#ff6d1d', highlight: '#ffd19a' };
   const grad = ctx.createLinearGradient(0, 0, 512, 0);
-  if (biome === 'starry_night') {
-    grad.addColorStop(0, '#c2410c');
-    grad.addColorStop(0.14, '#ea580c');
-    grad.addColorStop(0.5, '#ff6b1a');
-    grad.addColorStop(0.86, '#ea580c');
-    grad.addColorStop(1, '#c2410c');
-  } else {
-    grad.addColorStop(0, '#dc4405');
-    grad.addColorStop(0.14, '#ff5e00');
-    grad.addColorStop(0.5, '#ff781f');
-    grad.addColorStop(0.86, '#ff5e00');
-    grad.addColorStop(1, '#dc4405');
-  }
+  grad.addColorStop(0, trackPalette.edge);
+  grad.addColorStop(0.14, trackPalette.mid);
+  grad.addColorStop(0.5, trackPalette.highlight);
+  grad.addColorStop(0.86, trackPalette.mid);
+  grad.addColorStop(1, trackPalette.edge);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
