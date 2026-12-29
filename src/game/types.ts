@@ -18,6 +18,7 @@ export type WeatherMode = WeatherCondition | 'dynamic';
 export type ChaosLevel = 'calm' | 'lively' | 'extreme';
 export type TrackLengthPreset = 'short' | 'medium' | 'long';
 export type CameraMode = 'chase' | 'first_person';
+export type KartSurfaceType = 'track' | 'grass' | 'sand' | 'water';
 
 export interface AccessibilitySettings {
   smartSteering: boolean;      // Volante Inteligente (MK8 style edge/turn assist)
@@ -191,6 +192,9 @@ export interface KartSimState {
   worldY: number;
   worldZ: number;
   boostCount: number;
+  surfaceType: KartSurfaceType;
+  waterDepth: number;
+  surfaceGroundY: number;
 }
 
 export interface ItemBoxRuntime {
