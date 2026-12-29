@@ -59,6 +59,8 @@ interface RoomPlayerRuntime extends OnlinePlayerInfo {
   pendingItem: boolean;
   smartSteering: boolean;
   autoAccelerate: boolean;
+  resumeToken: string;
+  disconnectedAt: number | null;
 }
 
 interface OnlineRoom {
@@ -515,7 +517,7 @@ function removeClientFromCurrentRoom(client: ConnectedClient, explicitLeave: boo
   const playerIdx = room.players.findIndex((p) => p.clientId === client.clientId);
   if (playerIdx === -1) return;
 
-  if (room.status === 'lobby' || explicitLeave) {
+  if (explicitLeave) {
     room.players.splice(playerIdx, 1);
     if (room.players.length === 0) {
       rooms.delete(room.code);
@@ -528,20 +530,21 @@ function removeClientFromCurrentRoom(client: ConnectedClient, explicitLeave: boo
       broadcastRoomState(room);
     }
   } else {
-    room.players[playerIdx].connected = false;
-    const anyConnected = room.players.some((p) => p.connected);
-    if (!anyConnected) {
-      rooms.delete(room.code);
-    } else {
-      if (room.hostClientId === client.clientId) {
-        const nextConnected = room.players.find((p) => p.connected);
-        if (nextConnected) {
-          room.hostClientId = nextConnected.clientId;
-          nextConnected.isHost = true;
-        }
+    // Keep the slot briefly so a dropped WebSocket can resume the same racer.
+    const player = room.players[playerIdx];
+    player.connected = false;
+    player.disconnectedAt = Date.now();
+    player.input = createEmptyInput();
+    player.pendingJump = false;
+    player.pendingItem = false;
+    if (room.hostClientId === client.clientId) {
+      const nextConnected = room.players.find((p) => p.connected);
+      if (nextConnected) {
+        room.hostClientId = nextConnected.clientId;
+        nextConnected.isHost = true;
       }
-      broadcastRoomState(room);
     }
+    broadcastRoomState(room);
   }
   broadcastRoomsListToLobbyWatchers();
 }
@@ -586,16 +589,30 @@ setInterval(() => {
   }
 }, TICK_MS);
 
-// Clean up stale idle rooms (> 45 mins)
+// Expire disconnected players after a short reconnect window and remove stale rooms.
 setInterval(() => {
-  const cutoff = Date.now() - 45 * 60 * 1000;
+  const now = Date.now();
+  const roomCutoff = now - 45 * 60 * 1000;
   for (const [code, room] of rooms.entries()) {
-    const anyConnected = room.players.some((p) => p.connected);
-    if (!anyConnected || (room.createdAt < cutoff && room.status === 'lobby')) {
+    room.players = room.players.filter(
+      (player) => player.connected || player.disconnectedAt === null || now - player.disconnectedAt < 90_000,
+    );
+    const anyConnected = room.players.some((player) => player.connected);
+    if (
+      room.players.length === 0 ||
+      (!anyConnected && room.createdAt < roomCutoff) ||
+      (room.createdAt < roomCutoff && room.status === 'lobby')
+    ) {
       rooms.delete(code);
+    } else if (room.hostClientId && !room.players.some((player) => player.clientId === room.hostClientId && player.connected)) {
+      const nextHost = room.players.find((player) => player.connected);
+      if (nextHost) {
+        room.hostClientId = nextHost.clientId;
+        nextHost.isHost = true;
+      }
     }
   }
-}, 60_000);
+}, 15_000);
 
 async function startServer() {
   const app = express();
@@ -710,6 +727,8 @@ async function startServer() {
             pendingItem: false,
             smartSteering: true,
             autoAccelerate: true,
+            resumeToken: crypto.randomUUID(),
+            disconnectedAt: null,
           };
 
           const resolvedTrack =
@@ -738,6 +757,7 @@ async function startServer() {
             room: serializeRoom(room),
             yourClientId: clientId,
             yourSlot: 0,
+            resumeToken: player.resumeToken,
           });
           broadcastRoomsListToLobbyWatchers();
           break;
@@ -784,6 +804,8 @@ async function startServer() {
             pendingItem: false,
             smartSteering: true,
             autoAccelerate: true,
+            resumeToken: crypto.randomUUID(),
+            disconnectedAt: null,
           };
 
           room.players.push(player);
@@ -793,6 +815,42 @@ async function startServer() {
             room: serializeRoom(room),
             yourClientId: clientId,
             yourSlot: freeSlot,
+            resumeToken: player.resumeToken,
+          });
+          broadcastRoomState(room);
+          broadcastRoomsListToLobbyWatchers();
+          break;
+        }
+        case 'room:resume': {
+          const code = sanitizeRoomCode(msg.code);
+          const token = typeof msg.resumeToken === 'string' ? msg.resumeToken : '';
+          if (!code || token.length < 20 || token.length > 128) {
+            sendToClient(client, { type: 'room:error', message: 'No se pudo recuperar la sesión de carrera.' });
+            return;
+          }
+          const room = rooms.get(code);
+          const player = room?.players.find((entry) => entry.resumeToken === token);
+          if (!room || !player || player.connected) {
+            sendToClient(client, { type: 'room:error', message: 'La sesión de carrera ya no está disponible.' });
+            return;
+          }
+          player.clientId = clientId;
+          player.connected = true;
+          player.disconnectedAt = null;
+          player.input = createEmptyInput();
+          player.pendingJump = false;
+          player.pendingItem = false;
+          client.roomCode = code;
+          if (!room.players.some((entry) => entry.connected && entry.clientId === room.hostClientId)) {
+            room.hostClientId = clientId;
+            player.isHost = true;
+          }
+          sendToClient(client, {
+            type: 'room:joined',
+            room: serializeRoom(room),
+            yourClientId: clientId,
+            yourSlot: player.slot,
+            resumeToken: player.resumeToken,
           });
           broadcastRoomState(room);
           broadcastRoomsListToLobbyWatchers();
