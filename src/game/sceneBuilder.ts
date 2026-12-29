@@ -4,6 +4,7 @@ import { applyShallowWaterCaustics, type WaterCausticsController } from './water
 import {
   buildRiverBedGeometry,
   buildRiverSurfaceGeometry,
+  buildCoastalBeachGeometry,
   buildCoastalSeaGeometry,
   getCoastalShorelineX,
   getDistanceToRiverPath,
@@ -945,7 +946,9 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     transparent: true,
     opacity: 0.94,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    // Keep the river surface one-sided so a camera below water does not see
+    // a full-screen sheet from the underside.
+    side: THREE.FrontSide,
   });
 
   if (hasRiverChannel) {
@@ -1015,7 +1018,10 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
         sunColor: '#fff3d6',
         waterColor: '#087cae',
         distortionScale: isTouchDevice ? 3.0 : 4.2,
-        side: THREE.DoubleSide,
+        // Render the water surface from above; inspection cameras below the
+        // sea level should see the underwater scene, not the underside as a
+        // translucent blue ceiling.
+        side: THREE.FrontSide,
         fog: true,
       });
       coastalWater.rotation.x = -Math.PI / 2;
@@ -1060,7 +1066,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
 
     // A shallow sand seabed lets the coastal water reveal depth and gives
     // the caustics a receiving surface below the transparent water plane.
-    const seaBedGeo = new THREE.PlaneGeometry(250, 580);
+    const seaBedGeo = buildCoastalSeaGeometry(isTouchDevice ? 40 : 72, isTouchDevice ? 60 : 96);
     seaBedGeo.rotateX(-Math.PI / 2);
     const seaBedMat = new THREE.MeshStandardMaterial({
       map: sandSet.map,
@@ -1080,8 +1086,12 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     group.add(seaBedMesh);
     disposables.push(seaBedGeo, seaBedMat);
 
-    const beachGeo = new THREE.PlaneGeometry(28, 580);
-    beachGeo.rotateX(-Math.PI / 2);
+    const beachGeo = buildCoastalBeachGeometry(
+      (x, z) => terrainHeightAt(x, z),
+      40,
+      isTouchDevice ? 5 : 8,
+      isTouchDevice ? 60 : 96,
+    );
     const beachMat = new THREE.MeshStandardMaterial({
       map: sandSet.map,
       normalMap: sandSet.normalMap,
@@ -1095,7 +1105,8 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
       applyShallowWaterCaustics(beachMat, isTouchDevice ? 0.48 : 0.62),
     );
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
-    beachMesh.position.set(106, 0.05, 0);
+    // The beach vertices are already in world X/Z and conform to terrain height.
+    beachMesh.position.set(0, 0, 0);
     beachMesh.receiveShadow = true;
     group.add(beachMesh);
     disposables.push(beachGeo, beachMat);
