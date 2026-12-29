@@ -123,6 +123,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     inputRef.current.jumpPressed = true;
   };
 
+  const triggerRecovery = () => {
+    inputRef.current.recoverPressed = true;
+  };
+
+  const triggerP2Recovery = () => {
+    if (input2Ref) input2Ref.current.recoverPressed = true;
+  };
+
   const handleSwipeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     swipeOriginX.current = e.clientX;
@@ -180,6 +188,32 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
     return (
       <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+        {(hud.canRecover || p2.canRecover) && (
+          <div className="fixed bottom-28 inset-x-0 flex items-center justify-between px-3 sm:px-6 pointer-events-none">
+            {hud.canRecover ? (
+              <button
+                type="button"
+                aria-label="Jugador 1 reubicar en la pista"
+                onClick={triggerRecovery}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-500 px-3 py-2 text-[10px] sm:text-xs font-black text-slate-950 shadow-xl"
+              >
+                <RotateCcw className="w-4 h-4" />
+                J1 REUBICAR
+              </button>
+            ) : <span />}
+            {p2.canRecover && input2Ref && (
+              <button
+                type="button"
+                aria-label="Jugador 2 reubicar en la pista"
+                onClick={triggerP2Recovery}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-500 px-3 py-2 text-[10px] sm:text-xs font-black text-slate-950 shadow-xl"
+              >
+                <RotateCcw className="w-4 h-4" />
+                J2 REUBICAR
+              </button>
+            )}
+          </div>
+        )}
         {freeCameraMode && (
           <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
             CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
@@ -563,6 +597,17 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+      {hud.canRecover && (
+        <button
+          type="button"
+          aria-label="Reubicar kart en la pista con penalización de aceleración"
+          onClick={triggerRecovery}
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 pointer-events-auto inline-flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500/95 px-4 py-2.5 text-xs sm:text-sm font-black text-slate-950 shadow-xl"
+        >
+          <RotateCcw className="w-4 h-4" />
+          REUBICAR · - ACELERACIÓN
+        </button>
+      )}
       {freeCameraMode && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
           CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
