@@ -4,6 +4,7 @@ import {
   canKartCrossTrackRail,
   createInitialRaceState,
   getKartSurfaceResponse,
+  getKartVisualTiltTarget,
   getSpeedSteeringMultiplier,
   sampleKartSurface,
   stepRaceSimulation,
@@ -27,6 +28,20 @@ const IDLE_INPUT: InputState = {
   useItemPressed: false,
   jumpPressed: false,
 };
+
+test('Chassis roll builds with speed and drift load, then settles when airborne', () => {
+  const stationary = getKartVisualTiltTarget(1, 0, 0, 0);
+  const fastTurn = getKartVisualTiltTarget(1, 38, 0, 0);
+  const fastDrift = getKartVisualTiltTarget(1, 38, 1, 2);
+  const counterSteer = getKartVisualTiltTarget(-0.5, 38, 1, 2);
+
+  assert.equal(stationary, 0);
+  assert.ok(fastTurn < -0.1, 'High-speed cornering should create visible body roll');
+  assert.ok(fastDrift < fastTurn, 'Drift load should add a controlled chassis lean');
+  assert.ok(counterSteer > fastDrift, 'Counter-steering should reduce drift-side lean');
+  assert.equal(getKartVisualTiltTarget(1, 38, 1, 2, true), 0);
+  assert.ok(Math.abs(fastDrift) <= 0.2, 'Body roll should remain within a comfortable limit');
+});
 
 test('Steering remains agile at low speed and settles progressively at high speed', () => {
   assert.equal(getSpeedSteeringMultiplier(0), 1);
@@ -122,6 +137,29 @@ test('Boost pad increases player speed and increments boost count', () => {
   assert.equal(events.playerBoosted, true);
   assert.ok(player.boostTimer > 0.9);
   assert.equal(player.boostCount, 1);
+});
+
+test('Landing events expose normalized impact strength for visual feedback', () => {
+  const track = TRACKS[0];
+  const ramp = track.ramps[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((k) => k.isPlayer)!;
+  player.s = ramp.s + ramp.length * 0.35;
+  player.lateral = ramp.lateral;
+  player.speed = 32;
+
+  stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 0.04);
+  let landed = false;
+  let landingImpact = 0;
+  for (let i = 0; i < 60 && !landed; i++) {
+    const events = stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 1 / 30);
+    landed = events.playerLanded;
+    landingImpact = events.playerLandingImpact;
+  }
+
+  assert.equal(landed, true);
+  assert.ok(landingImpact > 0 && landingImpact <= 1);
 });
 
 test('Jump ramp launches kart airborne and gravity lands it back on track', () => {
