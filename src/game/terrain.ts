@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { fbm, valueNoise } from './textureNoise';
+import { getCoastalSeaFade } from './riverGeometry';
 import type { TerrainLandscapeStyle } from './types';
 
 export interface TerrainTrackSample {
@@ -360,8 +361,8 @@ export function sampleTrackAwareTerrainHeight(
   }
 
   if (profile.isCoastal && !options.isNight) {
-    const shoreMask = 1 - smoothstep01((x - profile.shoreStart) / (profile.shoreEnd - profile.shoreStart));
-    height *= shoreMask;
+    // The land falls to sea level along a curved coast shared with the water mesh.
+    height *= 1 - getCoastalSeaFade(x, z);
   }
 
   return height;
