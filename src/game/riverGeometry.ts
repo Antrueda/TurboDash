@@ -12,6 +12,32 @@ export interface RiverPathPoint {
   z: number;
 }
 
+export const RIVER_CENTERLINE_POINTS: readonly RiverPathPoint[] = [
+  { x: -170, z: -76 },
+  { x: -150, z: -66 },
+  { x: -120, z: -54 },
+  { x: -90, z: -45 },
+  { x: -5, z: 12 },
+  { x: 75, z: 70 },
+  { x: 150, z: 110 },
+  { x: 225, z: 145 },
+];
+
+export interface RiverSurfaceProfile {
+  distance: number;
+  progress: number;
+  waterHalfWidth: number;
+  bankHalfWidth: number;
+  depth: number;
+}
+
+const RIVER_COLLISION_SAMPLES: readonly RiverPathPoint[] = (() => {
+  const curve = new THREE.CatmullRomCurve3(
+    RIVER_CENTERLINE_POINTS.map((point) => new THREE.Vector3(point.x, 0, point.z)),
+  );
+  return curve.getSpacedPoints(192).map((point) => ({ x: point.x, z: point.z }));
+})();
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -75,6 +101,48 @@ export function getDistanceToRiverPath(
   return Math.sqrt(minDistanceSq);
 }
 
+
+/**
+ * Returns the closest position on the curved river, including the local
+ * water/bank widths and the depth implied by the carved channel.
+ */
+export function getRiverSurfaceProfileAt(x: number, z: number): RiverSurfaceProfile {
+  let nearestDistanceSq = Infinity;
+  let nearestProgress = 0;
+
+  for (let i = 0; i < RIVER_COLLISION_SAMPLES.length - 1; i++) {
+    const a = RIVER_COLLISION_SAMPLES[i];
+    const b = RIVER_COLLISION_SAMPLES[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 1e-8
+      ? clamp01(((x - a.x) * dx + (z - a.z) * dz) / lengthSq)
+      : 0;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const qx = x - px;
+    const qz = z - pz;
+    const distanceSq = qx * qx + qz * qz;
+    if (distanceSq < nearestDistanceSq) {
+      nearestDistanceSq = distanceSq;
+      nearestProgress = (i + t) / (RIVER_COLLISION_SAMPLES.length - 1);
+    }
+  }
+
+  const distance = Math.sqrt(nearestDistanceSq);
+  const widthScale = getRiverWidthScale(nearestProgress);
+  const waterHalfWidth = RIVER_WATER_HALF_WIDTH * widthScale;
+  const bankHalfWidth = RIVER_BANK_HALF_WIDTH * widthScale;
+  const depth = Math.max(0, RIVER_WATER_LEVEL - RIVER_BED_TARGET_Y)
+    * getRiverChannelInfluence(
+      distance,
+      waterHalfWidth,
+      RIVER_TERRAIN_BANK_HALF_WIDTH * widthScale,
+    );
+
+  return { distance, progress: nearestProgress, waterHalfWidth, bankHalfWidth, depth };
+}
 export function getRiverSourceOpacity(progress: number): number {
   return smoothstep(0, 0.02, progress);
 }
