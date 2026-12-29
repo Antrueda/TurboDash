@@ -613,7 +613,19 @@ export function stepRaceSimulation(
         kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 0.4 * surfaceAcceleration * dt);
       }
     } else if (kart.boostTimer > 0) {
-      kart.speed = Math.min(topSpeed, kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * dt);
+      if (kart.speed < topSpeed) {
+        kart.speed = Math.min(
+          topSpeed,
+          kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * dt,
+        );
+      } else {
+        // Preserve momentum when a kart enters sand or water during a boost;
+        // surface drag bleeds excess speed gradually instead of hard-clamping.
+        kart.speed = Math.max(
+          topSpeed,
+          kart.speed * Math.exp(-Math.max(0.35, surfaceResponse.coastDrag * 0.38) * dt),
+        );
+      }
     } else if (throttleOn) {
       if (kart.speed < topSpeed) {
         kart.speed = Math.min(
