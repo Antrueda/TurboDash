@@ -879,6 +879,20 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       // Lower sun / moon angles create readable long shadows and stronger surface relief.
       // Keep the shadow camera centred on the course origin for both biomes.
       const isNight = track.biome === 'starry_night';
+      // Expand the shadow frustum with epic circuits so distant course sections
+      // keep readable contact shadows instead of falling outside the light camera.
+      const trackExtent = track.samples.reduce(
+        (extent, sample) => Math.max(extent, Math.abs(sample.x), Math.abs(sample.z)),
+        0,
+      );
+      const shadowExtent = Math.max(115, trackExtent + 42);
+      const shadowCamera = sunLight.shadow.camera as THREE.OrthographicCamera;
+      shadowCamera.left = -shadowExtent;
+      shadowCamera.right = shadowExtent;
+      shadowCamera.top = shadowExtent;
+      shadowCamera.bottom = -shadowExtent;
+      shadowCamera.updateProjectionMatrix();
+
       // Match the light source to the visible sun / moon placed by sceneBuilder.
       const dusk = track.biome === 'volcanic_dusk';
       const snow = track.biome === 'alpine_snow';
