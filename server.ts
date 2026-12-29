@@ -57,6 +57,7 @@ interface RoomPlayerRuntime extends OnlinePlayerInfo {
   input: InputState;
   pendingJump: boolean;
   pendingItem: boolean;
+  pendingRecovery: boolean;
   smartSteering: boolean;
   autoAccelerate: boolean;
   resumeToken: string;
@@ -89,6 +90,7 @@ function createEmptyInput(): InputState {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   };
 }
 
@@ -148,7 +150,7 @@ function sanitizeChaosLevel(raw: unknown, fallback: ChaosLevel = 'calm'): ChaosL
 }
 
 function sanitizeLengthPreset(raw: unknown): TrackLengthPreset | undefined {
-  if (raw === 'short' || raw === 'medium' || raw === 'long') return raw;
+  if (raw === 'short' || raw === 'medium' || raw === 'long' || raw === 'epic') return raw;
   return undefined;
 }
 
@@ -161,7 +163,7 @@ function sanitizeShareCode(raw: unknown): string | undefined {
 function sanitizeBlueprint(raw: unknown): CustomTrackBlueprint | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.points) || obj.points.length < 6 || obj.points.length > 16) {
+  if (!Array.isArray(obj.points) || obj.points.length < 6 || obj.points.length > 20) {
     return null;
   }
   const points = obj.points
@@ -198,10 +200,38 @@ function sanitizeBlueprint(raw: unknown): CustomTrackBlueprint | null {
   return {
     id: typeof obj.id === 'string' ? obj.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'custom-online' : 'custom-online',
     name: sanitizeName(obj.name, 'Pista Personalizada'),
-    biome: obj.biome === 'starry_night' ? 'starry_night' : 'coastal_day',
+    biome:
+      obj.biome === 'starry_night' ||
+      obj.biome === 'volcanic_dusk' ||
+      obj.biome === 'alpine_snow' ||
+      obj.biome === 'tropical_dawn'
+        ? obj.biome
+        : 'coastal_day',
     weather: sanitizeWeatherMode(obj.weather, 'dynamic'),
     chaosLevel: sanitizeChaosLevel(obj.chaosLevel, 'calm'),
     lengthPreset: sanitizeLengthPreset(obj.lengthPreset),
+    landscapeStyle:
+      obj.landscapeStyle === 'coastal-river-valley' ||
+      obj.landscapeStyle === 'coastal-cliffs' ||
+      obj.landscapeStyle === 'green-meadow' ||
+      obj.landscapeStyle === 'starry-highlands' ||
+      obj.landscapeStyle === 'crater-ridges' ||
+      obj.landscapeStyle === 'misty-highlands' ||
+      obj.landscapeStyle === 'volcanic-caldera' ||
+      obj.landscapeStyle === 'alpine-snowfields' ||
+      obj.landscapeStyle === 'tropical-jungle'
+        ? obj.landscapeStyle
+        : undefined,
+    routeStyle:
+      obj.routeStyle === 'classic' ||
+      obj.routeStyle === 'mountain' ||
+      obj.routeStyle === 'spiral' ||
+      obj.routeStyle === 'underground' ||
+      obj.routeStyle === 'hybrid'
+        ? obj.routeStyle
+        : 'classic',
+    tunnelFractions: sanitizeFracs(obj.tunnelFractions).slice(0, 4),
+    jumpFractions: sanitizeFracs(obj.jumpFractions).slice(0, 6),
     authorName: typeof obj.authorName === 'string' ? sanitizeName(obj.authorName, 'Anónimo') : undefined,
     shareCode: sanitizeShareCode(obj.shareCode),
     points,
@@ -221,6 +251,7 @@ function sanitizeInput(raw: unknown): InputState {
     drift: Boolean(obj.drift),
     useItemPressed: Boolean(obj.useItemPressed),
     jumpPressed: Boolean(obj.jumpPressed),
+    recoverPressed: Boolean(obj.recoverPressed),
   };
 }
 
@@ -495,6 +526,7 @@ function startRoomRace(room: OnlineRoom) {
     slotPresets[p.slot] = { ...p.preset };
     p.pendingItem = false;
     p.pendingJump = false;
+    p.pendingRecovery = false;
     p.input = createEmptyInput();
   });
 
@@ -540,6 +572,7 @@ function removeClientFromCurrentRoom(client: ConnectedClient, explicitLeave: boo
     player.input = createEmptyInput();
     player.pendingJump = false;
     player.pendingItem = false;
+    player.pendingRecovery = false;
     if (room.hostClientId === client.clientId) {
       const nextConnected = room.players.find((p) => p.connected);
       if (nextConnected) {
@@ -568,12 +601,14 @@ setInterval(() => {
           ...p.input,
           useItemPressed: p.pendingItem,
           jumpPressed: p.pendingJump,
+          recoverPressed: p.pendingRecovery,
         },
         smartSteering: p.smartSteering,
         autoAccelerate: p.autoAccelerate,
       };
       p.pendingItem = false;
       p.pendingJump = false;
+      p.pendingRecovery = false;
     }
 
     stepRaceSimulation(
@@ -728,6 +763,7 @@ async function startServer() {
             input: createEmptyInput(),
             pendingJump: false,
             pendingItem: false,
+            pendingRecovery: false,
             smartSteering: true,
             autoAccelerate: true,
             resumeToken: crypto.randomUUID(),
@@ -926,6 +962,7 @@ async function startServer() {
           player.autoAccelerate = Boolean(msg.autoAccelerate);
           if (clean.jumpPressed) player.pendingJump = true;
           if (clean.useItemPressed) player.pendingItem = true;
+          if (clean.recoverPressed) player.pendingRecovery = true;
           break;
         }
       }
