@@ -30,6 +30,7 @@ export interface KartRig {
   dashGlowMat: THREE.MeshBasicMaterial;
   flameLeft: THREE.Mesh;
   flameRight: THREE.Mesh;
+  contactShadow: THREE.Mesh;
   starHalo: THREE.Mesh;
   paintMat: THREE.MeshPhysicalMaterial;
   brakeMat: THREE.MeshStandardMaterial;
@@ -125,6 +126,7 @@ function buildKartRig(
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
       normalMap: kartMaps.paintFlakeNormal,
+      roughnessMap: kartMaps.paintRoughnessMap,
       clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
@@ -137,6 +139,7 @@ function buildKartRig(
       metalness: 0.42,
       clearcoat: 0.75,
       normalMap: kartMaps.paintFlakeNormal,
+      roughnessMap: kartMaps.paintRoughnessMap,
       clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
@@ -218,8 +221,8 @@ function buildKartRig(
       bevelEnabled: true,
       bevelThickness: 0.14,
       bevelSize: 0.1,
-      bevelSegments: 4,
-      curveSegments: 16,
+      bevelSegments: 6,
+      curveSegments: 24,
     }),
   );
   hullGeo.rotateX(-Math.PI / 2);
@@ -243,8 +246,8 @@ function buildKartRig(
       bevelEnabled: true,
       bevelThickness: 0.08,
       bevelSize: 0.06,
-      bevelSegments: 3,
-      curveSegments: 12,
+      bevelSegments: 4,
+      curveSegments: 18,
     }),
   );
   cowlGeo.rotateX(-Math.PI / 2);
@@ -795,12 +798,13 @@ function buildKartRig(
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
       normalMap: kartMaps.paintFlakeNormal,
+      roughnessMap: kartMaps.paintRoughnessMap,
       clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
   helmetMat.normalScale.set(0.1, 0.1);
   helmetMat.clearcoatNormalScale.set(0.08, 0.08);
-  const helmetMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.36, 20, 16)), helmetMat);
+  const helmetMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.36, 28, 20)), helmetMat);
   helmetMesh.position.set(0, baseY + 1.18, 0.02);
   helmetMesh.castShadow = true;
   driverGroup.add(helmetMesh);
@@ -880,14 +884,14 @@ function buildKartRig(
 
   // 7. Four Sculpted Wheels with PBR Tread Sleeve, Brake Assembly & 5-Spoke Alloy Rim
   const tireRadius = preset.bodyStyle === 'buggy' ? 0.46 : 0.4;
-  const tireGeo = track(new THREE.CylinderGeometry(tireRadius, tireRadius, 0.36, 22));
+  const tireGeo = track(new THREE.CylinderGeometry(tireRadius, tireRadius, 0.36, 32));
   tireGeo.rotateZ(Math.PI / 2);
   const treadSleeveGeo = track(
-    new THREE.CylinderGeometry(tireRadius + 0.012, tireRadius + 0.012, 0.33, 24, 1, true),
+    new THREE.CylinderGeometry(tireRadius + 0.012, tireRadius + 0.012, 0.33, 32, 1, true),
   );
   treadSleeveGeo.rotateZ(Math.PI / 2);
   const rimBarrelGeo = track(
-    new THREE.CylinderGeometry(tireRadius * 0.62, tireRadius * 0.62, 0.26, 18),
+    new THREE.CylinderGeometry(tireRadius * 0.62, tireRadius * 0.62, 0.26, 24),
   );
   rimBarrelGeo.rotateZ(Math.PI / 2);
   const rimLipGeo = track(new THREE.TorusGeometry(tireRadius * 0.61, 0.045, 8, 22));
@@ -1072,6 +1076,7 @@ function buildKartRig(
     dashGlowMat,
     flameLeft,
     flameRight,
+    contactShadow: shadowDisc,
     starHalo,
     paintMat,
     brakeMat,
