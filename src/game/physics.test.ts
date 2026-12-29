@@ -621,7 +621,14 @@ test('Upshifting gears and boost pads trigger driver gearShiftTimer animation', 
 });
 
 test('Drift release awards a mini-turbo only after the charge threshold', () => {
-  const track = TRACKS[0];
+  const track = {
+    ...TRACKS[0],
+    halfWidth: 100,
+    ramps: [],
+    hazards: [],
+    boostPads: [],
+    itemBoxes: [],
+  };
   const settings = {
     ...DEFAULT_ACCESSIBILITY,
     smartSteering: false,
