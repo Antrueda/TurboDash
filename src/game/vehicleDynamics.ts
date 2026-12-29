@@ -46,9 +46,7 @@ export function computeWheelSuspensionPose(
     Math.sin(input.wheelSpin * 0.72 + input.wheelIndex * Math.PI * 0.5) *
     impactEnvelope *
     0.052;
-  const airExtension = input.airborne
-    ? -(0.045 + clamp(-input.jumpVy / 18, 0, 0.035))
-    : 0;
+  const airExtension = input.airborne ? -0.045 : 0;
   const descentCompression = input.airborne
     ? clamp((-input.jumpVy - 1) / 14, 0, 1) * 0.048
     : 0;
