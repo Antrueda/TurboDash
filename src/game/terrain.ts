@@ -5,6 +5,7 @@
  * surrounding landscape and keeps a safe, flat corridor around each track.
  */
 import { fbm, valueNoise } from './textureNoise';
+import type { TerrainLandscapeStyle } from './types';
 
 export interface TerrainTrackSample {
   x: number;
@@ -151,4 +152,191 @@ export function getTerrainLodSegments(tier: TerrainLodTier, lowQuality = false):
   return lowQuality
     ? Math.max(4, Math.floor(fullQualitySegments / 2))
     : fullQualitySegments;
+}
+
+
+export interface TerrainRoadSample {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface TrackAwareTerrainOptions {
+  isNight: boolean;
+  landscapeStyle: TerrainLandscapeStyle;
+  trackSamples: readonly TerrainRoadSample[];
+  trackHalfWidth: number;
+  mapSize?: number;
+}
+
+interface TerrainLandscapeProfile {
+  seed: number;
+  baseHeight: number;
+  broadAmplitude: number;
+  middleAmplitude: number;
+  detailAmplitude: number;
+  ridgeAmplitude: number;
+  trackClearance: number;
+  trackBlendDistance: number;
+  maxTrackGroundHeight: number;
+  isCoastal: boolean;
+  shoreStart: number;
+  shoreEnd: number;
+  cliffAmplitude: number;
+  craterDepth: number;
+}
+
+const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile> = {
+  'coastal-river-valley': {
+    seed: 211, baseHeight: 0.8, broadAmplitude: 3.2, middleAmplitude: 1.4,
+    detailAmplitude: 0.45, ridgeAmplitude: 0.55, trackClearance: 2.7,
+    trackBlendDistance: 48, maxTrackGroundHeight: 13, isCoastal: true,
+    shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
+  },
+  'coastal-cliffs': {
+    seed: 307, baseHeight: 1.2, broadAmplitude: 6.4, middleAmplitude: 3.1,
+    detailAmplitude: 0.65, ridgeAmplitude: 2.8, trackClearance: 4.1,
+    trackBlendDistance: 58, maxTrackGroundHeight: 16, isCoastal: true,
+    shoreStart: 88, shoreEnd: 106, cliffAmplitude: 4.8, craterDepth: 0,
+  },
+  'green-meadow': {
+    seed: 401, baseHeight: 1.15, broadAmplitude: 3.9, middleAmplitude: 1.65,
+    detailAmplitude: 0.55, ridgeAmplitude: 0.7, trackClearance: 1.9,
+    trackBlendDistance: 44, maxTrackGroundHeight: 11, isCoastal: true,
+    shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
+  },
+  'starry-highlands': {
+    seed: 503, baseHeight: 2.1, broadAmplitude: 7.4, middleAmplitude: 4.0,
+    detailAmplitude: 0.7, ridgeAmplitude: 4.1, trackClearance: 3.8,
+    trackBlendDistance: 62, maxTrackGroundHeight: 18, isCoastal: false,
+    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
+  },
+  'crater-ridges': {
+    seed: 601, baseHeight: 1.1, broadAmplitude: 5.4, middleAmplitude: 4.4,
+    detailAmplitude: 0.7, ridgeAmplitude: 4.7, trackClearance: 4.2,
+    trackBlendDistance: 58, maxTrackGroundHeight: 18, isCoastal: false,
+    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 3.5,
+  },
+  'misty-highlands': {
+    seed: 701, baseHeight: 2.4, broadAmplitude: 8.2, middleAmplitude: 4.2,
+    detailAmplitude: 0.65, ridgeAmplitude: 5.0, trackClearance: 4.0,
+    trackBlendDistance: 66, maxTrackGroundHeight: 20, isCoastal: false,
+    shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
+  },
+};
+
+function sampleBaseLandscapeNoise(
+  x: number,
+  z: number,
+  profile: TerrainLandscapeProfile,
+  mapSize: number,
+): number {
+  const u = x / mapSize + 0.5;
+  const v = z / mapSize + 0.5;
+  const warpX = (valueNoise(u, v, 5, profile.seed + 1) - 0.5) * 0.08;
+  const warpZ = (valueNoise(u, v, 5, profile.seed + 2) - 0.5) * 0.08;
+  const px = u + warpX;
+  const pz = v + warpZ;
+
+  const broad = fbm(px, pz, { period: 3, octaves: 4, seed: profile.seed });
+  const middle = fbm(px, pz, { period: 9, octaves: 3, seed: profile.seed + 17 });
+  const detail = fbm(px, pz, { period: 25, octaves: 2, seed: profile.seed + 37 });
+  const ridgeNoise = fbm(px, pz, { period: 4, octaves: 3, seed: profile.seed + 59 });
+  const ridge = 1 - Math.abs(ridgeNoise * 2 - 1);
+
+  let height =
+    profile.baseHeight +
+    (broad - 0.5) * profile.broadAmplitude +
+    (middle - 0.5) * profile.middleAmplitude +
+    (detail - 0.5) * profile.detailAmplitude +
+    (ridge - 0.35) * profile.ridgeAmplitude;
+
+  if (profile.cliffAmplitude > 0) {
+    const cliffBand = Math.exp(-Math.pow((x - (profile.shoreStart - 13)) / 17, 2));
+    const cliffNoise = 0.55 + middle * 0.9 + ridge * 0.45;
+    height += cliffBand * profile.cliffAmplitude * cliffNoise;
+  }
+
+  if (profile.craterDepth > 0) {
+    const craterA = Math.hypot(x + 62, z - 12);
+    const craterB = Math.hypot(x - 48, z + 58);
+    const bowlA = 1 - smoothstep01((craterA - 8) / 38);
+    const bowlB = 1 - smoothstep01((craterB - 10) / 31);
+    const rimA = Math.exp(-Math.pow((craterA - 27) / 5.5, 2));
+    const rimB = Math.exp(-Math.pow((craterB - 24) / 5, 2));
+    height -= Math.max(bowlA, bowlB) * profile.craterDepth;
+    height += Math.max(rimA, rimB) * profile.craterDepth * 0.8;
+  }
+
+  return Math.max(0.25, height);
+}
+
+/**
+ * Creates a distinct landscape for each circuit and blends its height field
+ * toward the road elevation nearby. The result supports the track visually
+ * while preserving a configurable clearance beneath the racing surface.
+ */
+export function sampleTrackAwareTerrainHeight(
+  x: number,
+  z: number,
+  options: TrackAwareTerrainOptions,
+): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+
+  const profile = LANDSCAPE_PROFILES[options.landscapeStyle];
+  const mapSize = Math.max(1, options.mapSize ?? DEFAULT_MAP_SIZE);
+  let height = sampleBaseLandscapeNoise(x, z, profile, mapSize);
+
+  if (options.trackSamples.length > 0) {
+    let nearestDistanceSq = Infinity;
+    let nearestRoadY = 0;
+    const stride = Math.max(1, Math.floor(options.trackSamples.length / 220));
+
+    for (let i = 0; i < options.trackSamples.length; i += stride) {
+      const sample = options.trackSamples[i];
+      const dx = x - sample.x;
+      const dz = z - sample.z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq < nearestDistanceSq) {
+        nearestDistanceSq = distanceSq;
+        nearestRoadY = sample.y;
+      }
+    }
+
+    const distanceToRoad = Math.sqrt(nearestDistanceSq);
+    const blend = 1 - smoothstep01(
+      (distanceToRoad - (options.trackHalfWidth + 2)) / profile.trackBlendDistance,
+    );
+    const supportHeight = Math.min(
+      profile.maxTrackGroundHeight,
+      Math.max(0.25, nearestRoadY - profile.trackClearance),
+    );
+    height = THREE.MathUtils.lerp(height, supportHeight, blend);
+  }
+
+  if (profile.isCoastal && !options.isNight) {
+    const shoreMask = 1 - smoothstep01((x - profile.shoreStart) / (profile.shoreEnd - profile.shoreStart));
+    height *= shoreMask;
+  }
+
+  return Math.max(0, height);
+}
+
+export interface TerrainSurfaceBlend {
+  rock: number;
+  dampBank: number;
+}
+
+/** Material masks for rocky inclines and damp soil beside the river. */
+export function getTerrainSurfaceBlend(
+  slope: number,
+  distanceToRiver = Infinity,
+  hasRiver = false,
+): TerrainSurfaceBlend {
+  const rock = smoothstep01((Math.max(0, slope) - 0.22) / (0.72 - 0.22));
+  const dampBank = hasRiver
+    ? smoothstep01((distanceToRiver - 9) / 9) *
+      (1 - smoothstep01((distanceToRiver - 31) / 25))
+    : 0;
+  return { rock: clamp01(rock), dampBank: clamp01(dampBank) };
 }
