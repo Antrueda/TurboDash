@@ -32,6 +32,8 @@ export interface PbrTextureSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
+  /** Optional ambient-occlusion texture; requires a matching uv2 attribute. */
+  aoMap?: THREE.Texture;
   normalScale: number;
   repeat: [number, number];
 }
@@ -44,6 +46,7 @@ export interface KartMaps {
     normalScale: number;
   };
   paintFlakeNormal: THREE.Texture;
+  paintRoughnessMap: THREE.Texture;
   suitFabric: {
     normalMap: THREE.Texture;
     roughnessMap: THREE.Texture;
@@ -61,7 +64,7 @@ const assetUrls = import.meta.glob('../assets/textures/**/*.{webp,png,jpg,jpeg}'
   import: 'default',
 }) as Record<string, string>;
 
-type TextureChannel = 'albedo' | 'normal' | 'roughness';
+type TextureChannel = 'albedo' | 'normal' | 'roughness' | 'ao';
 
 function findOverrideUrl(
   biome: TrackBiome,
@@ -177,6 +180,7 @@ export function disposeTextureCache(): void {
     set.map.dispose();
     set.normalMap.dispose();
     set.roughnessMap.dispose();
+    set.aoMap?.dispose();
   });
   surfaceCache.clear();
   environmentCache.forEach((tex) => tex.dispose());
@@ -188,6 +192,7 @@ export function disposeTextureCache(): void {
     maps.tireTread.normalMap.dispose();
     maps.tireTread.roughnessMap.dispose();
     maps.paintFlakeNormal.dispose();
+    maps.paintRoughnessMap.dispose();
     maps.suitFabric.normalMap.dispose();
     maps.suitFabric.roughnessMap.dispose();
   });
@@ -489,11 +494,14 @@ function createTrackSet(biome: TrackBiome, opts: Required<PbrTextureOptions>): P
         anisotropy,
         repeat,
       );
+  const aoOverride = findOverrideUrl(biome, 'track', 'ao');
+  const aoMap = aoOverride ? loadOverride(aoOverride, false, anisotropy) : undefined;
 
   applyRepeat(map, repeat);
   applyRepeat(normalMap, repeat);
   applyRepeat(roughnessMap, repeat);
-  return { map, normalMap, roughnessMap, normalScale: spec.normalScale, repeat };
+  if (aoMap) applyRepeat(aoMap, repeat);
+  return { map, normalMap, roughnessMap, aoMap, normalScale: spec.normalScale, repeat };
 }
 
 // ---------------------------------------------------------------------------
@@ -631,11 +639,14 @@ function createOrganicSet(
         anisotropy,
         repeat,
       );
+  const aoOverride = findOverrideUrl(biome, kind, 'ao');
+  const aoMap = aoOverride ? loadOverride(aoOverride, false, anisotropy) : undefined;
 
   applyRepeat(map, repeat);
   applyRepeat(normalMap, repeat);
   applyRepeat(roughnessMap, repeat);
-  return { map, normalMap, roughnessMap, normalScale: spec.normalScale, repeat };
+  if (aoMap) applyRepeat(aoMap, repeat);
+  return { map, normalMap, roughnessMap, aoMap, normalScale: spec.normalScale, repeat };
 }
 
 // ---------------------------------------------------------------------------
@@ -914,6 +925,18 @@ function buildFlakeField(size: number): Float32Array {
   return field;
 }
 
+function buildPaintRoughnessField(size: number): Float32Array {
+  const field = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const flake = hash2(x, y, 173);
+      const micro = hash2(x, y, 179);
+      field[y * size + x] = clamp01(0.76 + flake * 0.17 + micro * 0.07);
+    }
+  }
+  return field;
+}
+
 function buildFabricField(size: number): { height: Float32Array; roughness: Float32Array } {
   const height = new Float32Array(size * size);
   const roughness = new Float32Array(size * size);
@@ -989,6 +1012,14 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     anisotropy,
     flakeRepeat,
   );
+  const paintRoughnessMap = makeDataTexture(
+    heightFieldToGray(flakeSize, flakeSize, buildPaintRoughnessField(flakeSize), 0, 1),
+    flakeSize,
+    flakeSize,
+    false,
+    anisotropy,
+    flakeRepeat,
+  );
 
   const fabric = buildFabricField(size);
   const fabricRepeat: [number, number] = [6, 6];
@@ -1016,6 +1047,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     carbon: carbonSet,
     tireTread: { normalMap: treadNormal, roughnessMap: treadRoughness, normalScale: 0.9 },
     paintFlakeNormal,
+    paintRoughnessMap,
     suitFabric,
   };
 }
