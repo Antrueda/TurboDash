@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Water } from 'three/addons/objects/Water.js';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
 import { chooseTerrainLodTier, getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight, type TerrainLodTier } from './terrain';
@@ -13,6 +14,7 @@ export interface TrackSceneObjects {
   boostMaterials: THREE.MeshStandardMaterial[];
   hazardMeshes: THREE.Group[];
   waterMaterial: THREE.MeshStandardMaterial | null;
+  coastalWater: Water | null;
   ferrisWheel: THREE.Group | null;
   deckMat: THREE.MeshPhysicalMaterial;
   skyDomeMat: THREE.MeshBasicMaterial;
@@ -550,9 +552,11 @@ function buildBiomeScenery(
   group: THREE.Group,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
+  isTouchDevice: boolean,
   disposables: Array<{ dispose: () => void }>,
 ): {
   waterMat: THREE.MeshStandardMaterial | null;
+  coastalWater: Water | null;
   ferrisWheel: THREE.Group | null;
   skyDomeMat: THREE.MeshBasicMaterial;
   starMat: THREE.PointsMaterial | null;
@@ -819,12 +823,40 @@ function buildBiomeScenery(
   group.add(riverMesh);
   disposables.push(riverGeo);
 
+  let coastalWater: Water | null = null;
   if (!isNight) {
     const seaGeo = new THREE.PlaneGeometry(250, 580);
-    seaGeo.rotateX(-Math.PI / 2);
-    const seaMesh = new THREE.Mesh(seaGeo, waterMat);
-    seaMesh.position.set(225, 0.08, 0);
-    group.add(seaMesh);
+    if (!isSoftwareGl) {
+      // Water's built-in mirror camera recalculates the planar reflection
+      // before each view render, so P1 and P2 receive their own reflection.
+      const reflectionResolution = isTouchDevice ? 128 : 256;
+      coastalWater = new Water(seaGeo, {
+        textureWidth: reflectionResolution,
+        textureHeight: reflectionResolution,
+        clipBias: 0.003,
+        alpha: 0.98,
+        waterNormals: waterSet.normalMap,
+        sunDirection: new THREE.Vector3(-145, 58, -175).normalize(),
+        sunColor: '#fff3d6',
+        waterColor: '#087cae',
+        distortionScale: isTouchDevice ? 3.0 : 4.2,
+        side: THREE.DoubleSide,
+        fog: true,
+      });
+      coastalWater.rotation.x = -Math.PI / 2;
+      coastalWater.position.set(225, 0.085, 0);
+      coastalWater.receiveShadow = true;
+      const waterShader = coastalWater.material as THREE.ShaderMaterial;
+      if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
+      group.add(coastalWater);
+      disposables.push(coastalWater);
+    } else {
+      // Preserve the lightweight procedural sea on software renderers.
+      seaGeo.rotateX(-Math.PI / 2);
+      const seaMesh = new THREE.Mesh(seaGeo, waterMat);
+      seaMesh.position.set(225, 0.08, 0);
+      group.add(seaMesh);
+    }
     disposables.push(seaGeo);
 
     const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
@@ -1296,19 +1328,21 @@ function buildBiomeScenery(
   group.add(arch1, arch2);
   disposables.push(archRingGeo, archTrimGeo, archRingMat, archTrimMat);
 
-  return { waterMat, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod };
+  return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod };
 }
 
 export function buildTrackAndEnvironment(
   track: TrackDef,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
+  isTouchDevice = false,
 ): TrackSceneObjects {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
   const {
     waterMat: waterMaterial,
+    coastalWater,
     ferrisWheel,
     skyDomeMat,
     starMat,
@@ -1320,6 +1354,7 @@ export function buildTrackAndEnvironment(
     group,
     maxAnisotropy,
     isSoftwareGl,
+    isTouchDevice,
     disposables,
   );
 
@@ -1951,6 +1986,7 @@ export function buildTrackAndEnvironment(
     boostMaterials,
     hazardMeshes,
     waterMaterial,
+    coastalWater,
     ferrisWheel,
     deckMat,
     skyDomeMat,
