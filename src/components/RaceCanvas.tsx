@@ -1458,6 +1458,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           const timeUniform = waterShader.uniforms.time;
           if (timeUniform) timeUniform.value += dt * 0.22;
         }
+        trackScene.updateWaterCaustics(animClock);
         if (trackScene.ferrisWheel) {
           trackScene.ferrisWheel.rotation.x += dt * 0.25;
         }
