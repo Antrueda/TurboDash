@@ -30,12 +30,14 @@ interface RaceHudProps {
   track: TrackDef;
   accessibility: AccessibilitySettings;
   muted: boolean;
+  freeCameraMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
   input2Ref?: React.MutableRefObject<InputState>;
   onlineRoomCode?: string | null;
   canRestart?: boolean;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onToggleFreeCamera: () => void;
   onPause: () => void;
   onRestart: () => void;
 }
@@ -58,12 +60,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   track,
   accessibility,
   muted,
+  freeCameraMode,
   inputRef,
   input2Ref,
   onlineRoomCode,
   canRestart = true,
   onToggleMute,
   onToggleCamera,
+  onToggleFreeCamera,
   onPause,
   onRestart,
 }) => {
@@ -168,6 +172,11 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
     return (
       <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+        {freeCameraMode && (
+          <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
+            CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
+          </div>
+        )}
         {/* Crisp Vertical Split-Screen Divider */}
         <div
           aria-hidden="true"
@@ -213,6 +222,21 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           {/* Center Controls + Live Weather Pill */}
           <div className="flex flex-col items-center gap-1 pointer-events-auto">
             <div className="flex items-center gap-1.5 bg-slate-950/85 border border-slate-700 rounded-xl p-1 shadow-lg">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="toggle-free-camera-btn"
+                title="Activar cámara libre (F)"
+                aria-pressed={freeCameraMode}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleFreeCamera();
+                }}
+                className={`h-9 px-2 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors ${freeCameraMode ? 'bg-amber-400 text-slate-950' : 'hover:bg-slate-800 text-white'}`}
+              >
+                <Camera className="w-4 h-4" />
+                <span>{freeCameraMode ? 'Salir' : 'Libre'}</span>
+              </button>
               <button
                 type="button"
                 tabIndex={-1}
@@ -527,6 +551,11 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+      {freeCameraMode && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-[min(92vw,620px)] rounded-xl border border-sky-300/40 bg-slate-950/90 px-3 py-2 text-center text-[10px] sm:text-xs font-semibold text-white shadow-xl pointer-events-none">
+          CÁMARA LIBRE · WASD/Flechas mover · Q/E altura · Mayús rápido · Arrastra para mirar · Rueda acercar · F/Esc salir
+        </div>
+      )}
       {/* Top Perimeter Row */}
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         {/* Top-Left: Position, Lap, Time & Speed */}
@@ -634,6 +663,21 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         {/* Top-Right: Utility Controls + Minimap */}
         <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="toggle-free-camera-btn"
+              title="Activar cámara libre (F)"
+              aria-pressed={freeCameraMode}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFreeCamera();
+              }}
+              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-xl border font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors ${freeCameraMode ? 'bg-amber-400 border-amber-300 text-slate-950' : 'bg-slate-950/85 hover:bg-slate-800 border-slate-700 text-white'}`}
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>{freeCameraMode ? 'Salir' : 'Cámara libre'}</span>
+            </button>
             <button
               type="button"
               tabIndex={-1}
