@@ -160,6 +160,7 @@ export interface TerrainRoadSample {
   x: number;
   y: number;
   z: number;
+  ry?: number;
 }
 
 export interface TrackAwareTerrainOptions {
@@ -179,7 +180,6 @@ interface TerrainLandscapeProfile {
   ridgeAmplitude: number;
   trackClearance: number;
   trackBlendDistance: number;
-  maxTrackGroundHeight: number;
   isCoastal: boolean;
   shoreStart: number;
   shoreEnd: number;
@@ -190,38 +190,38 @@ interface TerrainLandscapeProfile {
 const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile> = {
   'coastal-river-valley': {
     seed: 211, baseHeight: 0.8, broadAmplitude: 3.2, middleAmplitude: 1.4,
-    detailAmplitude: 0.45, ridgeAmplitude: 0.55, trackClearance: 2.7,
-    trackBlendDistance: 48, maxTrackGroundHeight: 13, isCoastal: true,
+    detailAmplitude: 0.45, ridgeAmplitude: 0.55, trackClearance: 0.8,
+    trackBlendDistance: 18, isCoastal: true,
     shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
   },
   'coastal-cliffs': {
     seed: 307, baseHeight: 1.2, broadAmplitude: 6.4, middleAmplitude: 3.1,
-    detailAmplitude: 0.65, ridgeAmplitude: 2.8, trackClearance: 4.1,
-    trackBlendDistance: 58, maxTrackGroundHeight: 16, isCoastal: true,
+    detailAmplitude: 0.65, ridgeAmplitude: 2.8, trackClearance: 0.9,
+    trackBlendDistance: 22, isCoastal: true,
     shoreStart: 88, shoreEnd: 106, cliffAmplitude: 4.8, craterDepth: 0,
   },
   'green-meadow': {
     seed: 401, baseHeight: 1.15, broadAmplitude: 3.9, middleAmplitude: 1.65,
-    detailAmplitude: 0.55, ridgeAmplitude: 0.7, trackClearance: 1.9,
-    trackBlendDistance: 44, maxTrackGroundHeight: 11, isCoastal: true,
+    detailAmplitude: 0.55, ridgeAmplitude: 0.7, trackClearance: 0.7,
+    trackBlendDistance: 18, isCoastal: true,
     shoreStart: 84, shoreEnd: 105, cliffAmplitude: 0, craterDepth: 0,
   },
   'starry-highlands': {
     seed: 503, baseHeight: 2.1, broadAmplitude: 7.4, middleAmplitude: 4.0,
-    detailAmplitude: 0.7, ridgeAmplitude: 4.1, trackClearance: 3.8,
-    trackBlendDistance: 62, maxTrackGroundHeight: 18, isCoastal: false,
+    detailAmplitude: 0.7, ridgeAmplitude: 4.1, trackClearance: 0.9,
+    trackBlendDistance: 22, isCoastal: false,
     shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
   },
   'crater-ridges': {
     seed: 601, baseHeight: 1.1, broadAmplitude: 5.4, middleAmplitude: 4.4,
-    detailAmplitude: 0.7, ridgeAmplitude: 4.7, trackClearance: 4.2,
-    trackBlendDistance: 58, maxTrackGroundHeight: 18, isCoastal: false,
+    detailAmplitude: 0.7, ridgeAmplitude: 4.7, trackClearance: 0.9,
+    trackBlendDistance: 20, isCoastal: false,
     shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 3.5,
   },
   'misty-highlands': {
     seed: 701, baseHeight: 2.4, broadAmplitude: 8.2, middleAmplitude: 4.2,
-    detailAmplitude: 0.65, ridgeAmplitude: 5.0, trackClearance: 4.0,
-    trackBlendDistance: 66, maxTrackGroundHeight: 20, isCoastal: false,
+    detailAmplitude: 0.65, ridgeAmplitude: 5.0, trackClearance: 0.9,
+    trackBlendDistance: 22, isCoastal: false,
     shoreStart: 0, shoreEnd: 0, cliffAmplitude: 0, craterDepth: 0,
   },
 };
@@ -272,10 +272,42 @@ function sampleBaseLandscapeNoise(
   return Math.max(0.25, height);
 }
 
+const TERRAIN_TRACK_DECK_THICKNESS = 0.68;
+const TERRAIN_TRACK_SHOULDER_MARGIN = 2.25;
+
 /**
- * Creates a distinct landscape for each circuit and blends its height field
- * toward the road elevation nearby. The result supports the track visually
- * while preserving a configurable clearance beneath the racing surface.
+ * Cuts only terrain that would intrude into the underside of a road deck.
+ * Elevated bridges keep the natural ground below them; ground-level track
+ * receives a small safety gap and a smooth transition into the landscape.
+ */
+export function constrainTerrainBelowTrack(
+  baseHeight: number,
+  distanceToTrackCenter: number,
+  roadCenterY: number,
+  roadRightY: number,
+  trackHalfWidth: number,
+  clearance = 0.8,
+  blendDistance = 18,
+): number {
+  const protectedEdge = Math.max(0, trackHalfWidth) + TERRAIN_TRACK_SHOULDER_MARGIN;
+  const distanceOutsideEdge = Math.max(0, distanceToTrackCenter - protectedEdge);
+  const influence = 1 - smoothstep01(distanceOutsideEdge / Math.max(1, blendDistance));
+  if (influence <= 0) return baseHeight;
+
+  // Track banking changes the height of the outer deck edges. Use the lower
+  // edge so the terrain cannot cut through a banked road or its underside.
+  const lowestRoadEdge = roadCenterY - Math.abs(roadRightY) * Math.max(0, trackHalfWidth);
+  const deckBottom = lowestRoadEdge - TERRAIN_TRACK_DECK_THICKNESS;
+  const safeGroundHeight = deckBottom - Math.max(0, clearance);
+  const cutHeight = Math.min(baseHeight, safeGroundHeight);
+
+  return THREE.MathUtils.lerp(baseHeight, cutHeight, influence);
+}
+
+/**
+ * Generates a distinct landscape for each circuit. Nearby road segments act
+ * as a one-sided clearance constraint: the terrain may be cut down, but it is
+ * never lifted toward a bridge or allowed to rise through the deck.
  */
 export function sampleTrackAwareTerrainHeight(
   x: number,
@@ -286,33 +318,45 @@ export function sampleTrackAwareTerrainHeight(
 
   const profile = LANDSCAPE_PROFILES[options.landscapeStyle];
   const mapSize = Math.max(1, options.mapSize ?? DEFAULT_MAP_SIZE);
-  let height = sampleBaseLandscapeNoise(x, z, profile, mapSize);
+  const baseHeight = sampleBaseLandscapeNoise(x, z, profile, mapSize);
+  let height = baseHeight;
 
-  if (options.trackSamples.length > 0) {
-    let nearestDistanceSq = Infinity;
-    let nearestRoadY = 0;
-    const stride = Math.max(1, Math.ceil(options.trackSamples.length / 180));
+  const samples = options.trackSamples;
+  if (samples.length > 0) {
+    // Search short line segments, not isolated points. This avoids gaps
+    // between the sampled road centreline and the terrain clearance envelope.
+    const stride = Math.max(1, Math.ceil(samples.length / 180));
+    const maxInfluenceDistance = options.trackHalfWidth + TERRAIN_TRACK_SHOULDER_MARGIN + profile.trackBlendDistance;
+    const maxInfluenceDistanceSq = maxInfluenceDistance * maxInfluenceDistance;
 
-    for (let i = 0; i < options.trackSamples.length; i += stride) {
-      const sample = options.trackSamples[i];
-      const dx = x - sample.x;
-      const dz = z - sample.z;
+    for (let i = 0; i < samples.length; i += stride) {
+      const a = samples[i];
+      const b = samples[(i + stride) % samples.length];
+      const segmentX = b.x - a.x;
+      const segmentZ = b.z - a.z;
+      const segmentLengthSq = segmentX * segmentX + segmentZ * segmentZ;
+      const t = segmentLengthSq > 1e-8
+        ? clamp01(((x - a.x) * segmentX + (z - a.z) * segmentZ) / segmentLengthSq)
+        : 0;
+      const closestX = a.x + segmentX * t;
+      const closestZ = a.z + segmentZ * t;
+      const dx = x - closestX;
+      const dz = z - closestZ;
       const distanceSq = dx * dx + dz * dz;
-      if (distanceSq < nearestDistanceSq) {
-        nearestDistanceSq = distanceSq;
-        nearestRoadY = sample.y;
-      }
-    }
+      if (distanceSq > maxInfluenceDistanceSq) continue;
 
-    const distanceToRoad = Math.sqrt(nearestDistanceSq);
-    const blend = 1 - smoothstep01(
-      (distanceToRoad - (options.trackHalfWidth + 2)) / profile.trackBlendDistance,
-    );
-    const supportHeight = Math.min(
-      profile.maxTrackGroundHeight,
-      Math.max(0.25, nearestRoadY - profile.trackClearance),
-    );
-    height = THREE.MathUtils.lerp(height, supportHeight, blend);
+      const roadY = THREE.MathUtils.lerp(a.y, b.y, t);
+      const roadRightY = THREE.MathUtils.lerp(a.ry ?? 0, b.ry ?? 0, t);
+      height = constrainTerrainBelowTrack(
+        height,
+        Math.sqrt(distanceSq),
+        roadY,
+        roadRightY,
+        options.trackHalfWidth,
+        profile.trackClearance,
+        profile.trackBlendDistance,
+      );
+    }
   }
 
   if (profile.isCoastal && !options.isNight) {
