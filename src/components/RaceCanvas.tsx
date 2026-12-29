@@ -1121,6 +1121,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         ? {
             name: p2Kart.name,
             surfaceType: p2Kart.surfaceType,
+            canRecover: p2Kart.surfaceType !== 'track' ||
+              Math.abs(p2Kart.lateral) > raceState.track.halfWidth - 0.75,
             lap: p2Kart.lap,
             rank: p2Kart.rank,
             speedKmh: Math.round(Math.abs(p2Kart.speed) * 3.1),
@@ -1163,6 +1165,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         weather: raceState.weather,
         gripFactor: raceState.gripFactor,
         surfaceType: player.surfaceType,
+        canRecover: player.surfaceType !== 'track' ||
+          Math.abs(player.lateral) > raceState.track.halfWidth - 0.75,
         p2: p2Summary,
         standings,
         minimapKarts: raceState.karts.map((k) => ({
@@ -1668,6 +1672,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             );
             inputRef.current.useItemPressed = false;
             inputRef.current.jumpPressed = false;
+            inputRef.current.recoverPressed = false;
           }
         } else if (currentPhase === 'paused') {
           inputSendTimer += dt;
