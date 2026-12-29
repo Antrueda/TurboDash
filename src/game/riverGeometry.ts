@@ -4,7 +4,7 @@ export const RIVER_WATER_HALF_WIDTH = 8.5;
 export const RIVER_BANK_HALF_WIDTH = 26;
 export const RIVER_TERRAIN_BANK_HALF_WIDTH = 52;
 export const RIVER_BED_TARGET_Y = -0.56;
-export const RIVER_WATER_LEVEL = -0.075;
+export const RIVER_WATER_LEVEL = 0.085;
 
 export interface RiverPathPoint {
   x: number;
@@ -82,6 +82,12 @@ export function getRiverMouthOpacity(progress: number, isNight = false): number 
   return 1 - smoothstep(isNight ? 0.9 : 0.78, 1, progress);
 }
 
+export function getRiverCoastFade(worldX: number, isNight = false): number {
+  return isNight
+    ? 1 - smoothstep(185, 235, worldX)
+    : 1 - smoothstep(92, 132, worldX);
+}
+
 export function getRiverWidthScale(progress: number): number {
   const sourcePool = 1 + 0.28 * (1 - smoothstep(0, 0.075, progress));
   const coastalMouth = 0.72 * smoothstep(0.58, 0.9, progress);
@@ -139,7 +145,8 @@ export function buildRiverBedGeometry(
       positions.push(x, channelY + 0.018, z);
       uvs.push(travelled / 24, column / (columns - 1));
       const bankEdgeFade = 1 - smoothstep(16, RIVER_BANK_HALF_WIDTH, distance);
-      colors.push(1, 1, 1, opacity * bankEdgeFade);
+      const coastFade = getRiverCoastFade(x, isNight);
+      colors.push(1, 1, 1, opacity * bankEdgeFade * coastFade);
     }
   }
 
@@ -181,7 +188,8 @@ export function buildRiverSurfaceGeometry(
     const sideZ = tangent.x;
     const progress = i / segments;
     const halfWidth = RIVER_WATER_HALF_WIDTH * getRiverWidthScale(progress);
-    const opacity = getRiverVertexOpacity(progress, isNight);
+    const opacity = getRiverSourceOpacity(progress)
+      * (isNight ? getRiverMouthOpacity(progress, true) : getRiverCoastFade(point.x, false));
 
     for (let column = 0; column < columns; column++) {
       const side = column === 0 ? -1 : 1;
