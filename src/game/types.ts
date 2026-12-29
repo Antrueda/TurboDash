@@ -4,19 +4,28 @@ export type PlayMode = 'solo' | 'local' | 'online';
 export type TouchControlMode = 'buttons' | 'swipe';
 export type SpeedClass = '50cc' | '100cc' | '150cc';
 export type ItemType = 'none' | 'turbo' | 'triple_boost' | 'star';
-export type TrackBiome = 'coastal_day' | 'starry_night';
+export type TrackBiome =
+  | 'coastal_day'
+  | 'starry_night'
+  | 'volcanic_dusk'
+  | 'alpine_snow'
+  | 'tropical_dawn';
+export type TrackRouteStyle = 'classic' | 'mountain' | 'spiral' | 'underground' | 'hybrid';
 export type TerrainLandscapeStyle =
   | 'coastal-river-valley'
   | 'coastal-cliffs'
   | 'green-meadow'
   | 'starry-highlands'
   | 'crater-ridges'
-  | 'misty-highlands';
+  | 'misty-highlands'
+  | 'volcanic-caldera'
+  | 'alpine-snowfields'
+  | 'tropical-jungle';
 export type KartBodyStyle = 'formula' | 'sport' | 'buggy';
 export type WeatherCondition = 'sunny' | 'rain' | 'fog';
 export type WeatherMode = WeatherCondition | 'dynamic';
 export type ChaosLevel = 'calm' | 'lively' | 'extreme';
-export type TrackLengthPreset = 'short' | 'medium' | 'long';
+export type TrackLengthPreset = 'short' | 'medium' | 'long' | 'epic';
 export type CameraMode = 'chase' | 'first_person';
 export type KartSurfaceType = 'track' | 'grass' | 'sand' | 'water';
 
@@ -53,6 +62,10 @@ export interface CustomTrackBlueprint {
   weather?: WeatherMode;
   chaosLevel?: ChaosLevel;
   lengthPreset?: TrackLengthPreset;
+  landscapeStyle?: TerrainLandscapeStyle;
+  routeStyle?: TrackRouteStyle;
+  tunnelFractions?: number[];
+  jumpFractions?: number[];
   authorName?: string;
   shareCode?: string;
   points: TrackControlPoint[];
@@ -109,12 +122,33 @@ export interface HazardDef {
   radius: number;
 }
 
+export interface TunnelSectionDef {
+  id: string;
+  startS: number;
+  endS: number;
+  halfWidth: number;
+  height: number;
+  mountainRadius: number;
+}
+
+export interface JumpGateDef {
+  id: string;
+  s: number;
+  gapStartS: number;
+  gapEndS: number;
+  lateral: number;
+  width: number;
+}
+
 export interface TrackDef {
   id: string;
   name: string;
   subtitle: string;
   biome: TrackBiome;
   landscapeStyle?: TerrainLandscapeStyle;
+  routeStyle?: TrackRouteStyle;
+  tunnels?: TunnelSectionDef[];
+  jumpGates?: JumpGateDef[];
   defaultWeather: WeatherMode;
   chaosLevel: ChaosLevel;
   isCustom?: boolean;
@@ -140,6 +174,7 @@ export interface InputState {
   drift: boolean;
   useItemPressed: boolean; // edge trigger
   jumpPressed: boolean;    // edge trigger
+  recoverPressed?: boolean; // one-shot recovery request
 }
 
 export interface KartSimState {
@@ -149,6 +184,9 @@ export interface KartSimState {
   playerSlot: number | null; // 0 = P1/primary, 1..3 = local P2 or online players, null = AI
   presetIndex: number;
   s: number;             // distance along track [0, totalLength)
+  lastSafeS: number;
+  lastSafeLateral: number;
+  recoveryPenaltyTimer: number;
   lateral: number;       // [-halfWidth, halfWidth]
   heading: number;       // radians relative to track tangent (+ = right)
   speed: number;         // m/s
@@ -223,6 +261,7 @@ export interface RaceState {
 export interface PlayerHudSummary {
   name: string;
   surfaceType: KartSurfaceType;
+  canRecover: boolean;
   lap: number;
   rank: number;
   speedKmh: number;
@@ -264,6 +303,7 @@ export interface HudSnapshot {
   weather: WeatherCondition;
   gripFactor: number;
   surfaceType: KartSurfaceType;
+  canRecover: boolean;
   p2?: PlayerHudSummary;
   standings: Array<{
     id: string;
