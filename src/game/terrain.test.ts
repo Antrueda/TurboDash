@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  getTerrainLodSegments,
   getTerrainProtectedRadius,
   samplePerimeterTerrainHeight,
 } from './terrain';
@@ -64,4 +65,16 @@ test('day and night biomes use stable but distinct terrain shapes', () => {
 
   assert.ok(day >= 0 && night >= 0);
   assert.notEqual(day, night);
+});
+
+
+test('terrain sectors use more geometry near the hill transition band', () => {
+  assert.equal(getTerrainLodSegments(170, 250, 180), 24);
+  assert.equal(getTerrainLodSegments(300, 340, 135), 12);
+  assert.equal(getTerrainLodSegments(410, 460, 135), 6);
+});
+
+test('low-quality terrain sectors reduce geometry density', () => {
+  assert.equal(getTerrainLodSegments(170, 250, 180, undefined, true), 12);
+  assert.equal(getTerrainLodSegments(410, 460, 135, undefined, true), 4);
 });
