@@ -41,7 +41,7 @@ export function getRiverChannelTerrainHeight(
   isNight = false,
 ): number {
   const coastFade = isNight
-    ? 1 - smoothstep(220, 270, worldX)
+    ? 1 - smoothstep(185, 225, worldX)
     : 1 - smoothstep(88, 118, worldX);
   const influence = getRiverChannelInfluence(distance) * coastFade;
   return THREE.MathUtils.lerp(baseHeight, RIVER_BED_TARGET_Y, influence);
@@ -76,7 +76,7 @@ export function getDistanceToRiverPath(
 }
 
 export function getRiverSourceOpacity(progress: number): number {
-  return smoothstep(0, 0.055, progress);
+  return smoothstep(0, 0.02, progress);
 }
 
 export function getRiverMouthOpacity(progress: number, isNight = false): number {
@@ -85,7 +85,7 @@ export function getRiverMouthOpacity(progress: number, isNight = false): number 
 
 export function getRiverCoastFade(worldX: number, isNight = false): number {
   return isNight
-    ? 1 - smoothstep(185, 235, worldX)
+    ? 1 - smoothstep(185, 225, worldX)
     : 1 - smoothstep(92, 132, worldX);
 }
 
