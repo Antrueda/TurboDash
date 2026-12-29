@@ -1444,7 +1444,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         if (trackScene.waterMaterial) {
           const waterMap = trackScene.waterMaterial.map;
           if (waterMap) {
-            // TubeGeometry U follows the river curve; keep only a tiny radial drift on V.
+            // River ribbon U follows the channel; keep only a tiny cross-channel drift on V.
             waterMap.offset.x = (waterMap.offset.x + dt * 0.024) % 1;
             waterMap.offset.y = (waterMap.offset.y + dt * 0.003) % 1;
           }
