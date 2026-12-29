@@ -262,6 +262,9 @@ export function createInitialRaceState(
       playerSlot: entry.playerSlot,
       presetIndex: presetIdx,
       s: startS,
+      lastSafeS: startS,
+      lastSafeLateral: startLat,
+      recoveryPenaltyTimer: 0,
       lateral: startLat,
       heading: 0,
       speed: 0,
@@ -339,6 +342,51 @@ function wrapDeltaS(a: number, b: number, len: number): number {
   return d;
 }
 
+/**
+ * Restores a kart a short distance behind its latest safe on-track checkpoint.
+ * The low restart speed plus a temporary acceleration cap makes recovery a
+ * tactical penalty rather than a free shortcut.
+ */
+export function restoreKartAtLastSafePoint(
+  kart: KartSimState,
+  track: TrackDef,
+  safeHalfWidth = track.halfWidth - 1.15,
+  penaltySeconds = 3.2,
+): void {
+  const recoveryS =
+    ((kart.lastSafeS - 3.5) % track.totalLength + track.totalLength) % track.totalLength;
+  const recoveryLateral = Math.max(
+    -safeHalfWidth * 0.42,
+    Math.min(safeHalfWidth * 0.42, kart.lastSafeLateral),
+  );
+  const sample = sampleTrackAtS(track, recoveryS);
+
+  kart.s = recoveryS;
+  kart.lateral = recoveryLateral;
+  kart.heading = 0;
+  kart.speed = Math.min(6, Math.max(3.5, Math.abs(kart.speed) * 0.2));
+  kart.jumpY = 0;
+  kart.jumpVy = 0;
+  kart.airborne = false;
+  kart.airTrickDone = false;
+  kart.surfaceType = 'track';
+  kart.waterDepth = 0;
+  kart.surfaceGroundY = sample.y + sample.ry * recoveryLateral;
+  kart.worldX = sample.x + sample.rx * recoveryLateral;
+  kart.worldY = kart.surfaceGroundY;
+  kart.worldZ = sample.z + sample.rz * recoveryLateral;
+  kart.driftDir = 0;
+  kart.driftCharge = 0;
+  kart.boostTimer = 0;
+  kart.hitSpinTimer = 0;
+  kart.hitSlowTimer = 0;
+  kart.wallScrapeTimer = 0;
+  kart.impactStaggerTimer = 0;
+  kart.impactIntensity = 0;
+  kart.impactSide = 0;
+  kart.recoveryPenaltyTimer = Math.max(kart.recoveryPenaltyTimer, penaltySeconds);
+}
+
 function rollRandomItem(rank: number): { item: ItemType; charges: number } {
   const r = Math.random();
   if (rank >= 3) {
@@ -411,6 +459,8 @@ export interface StepEvents {
   playerLandingImpact: number;
   playerHitHazard: boolean;
   playerHitWall: number;
+  playerRecovered: boolean;
+  playerMissedJump: boolean;
   playerSurfaceChanged: KartSurfaceType | null;
   playerPickedItem: ItemType | null;
   playerUsedItem: ItemType | null;
@@ -441,6 +491,8 @@ export function stepRaceSimulation(
     playerLandingImpact: 0,
     playerHitHazard: false,
     playerHitWall: 0,
+    playerRecovered: false,
+    playerMissedJump: false,
     playerSurfaceChanged: null,
     playerPickedItem: null,
     playerUsedItem: null,
@@ -545,6 +597,18 @@ export function stepRaceSimulation(
 
     const slotEntry = kart.playerSlot !== null ? inputMap[kart.playerSlot] : undefined;
     const useAiDriver = ambientDemo || !kart.isPlayer || kart.finished || !slotEntry;
+    const recoverTrigger = !useAiDriver && Boolean(slotEntry?.input.recoverPressed);
+    if (slotEntry?.input.recoverPressed) slotEntry.input.recoverPressed = false;
+
+    const outsideTrack =
+      kart.surfaceType !== 'track' ||
+      Math.abs(kart.lateral) > safeHalfWidth + 0.35;
+    if (!ambientDemo && recoverTrigger && outsideTrack) {
+      restoreKartAtLastSafePoint(kart, track, safeHalfWidth);
+      if (kart === primaryPlayer) events.playerRecovered = true;
+      state.bannerText = '¡REUBICADO! · ACELERACIÓN REDUCIDA';
+      state.bannerTimer = 2.0;
+    }
     const kartSmartSteering = slotEntry?.smartSteering ?? settings.smartSteering;
     const kartAutoAccel = slotEntry?.autoAccelerate ?? settings.autoAccelerate;
 
@@ -609,6 +673,9 @@ export function stepRaceSimulation(
       kart.driftCharge = 0;
     }
 
+    if (kart.recoveryPenaltyTimer > 0) {
+      kart.recoveryPenaltyTimer = Math.max(0, kart.recoveryPenaltyTimer - dt);
+    }
     if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
     if (kart.starTimer > 0) kart.starTimer = Math.max(0, kart.starTimer - dt);
     if (kart.hitSpinTimer > 0) kart.hitSpinTimer = Math.max(0, kart.hitSpinTimer - dt);
@@ -641,8 +708,11 @@ export function stepRaceSimulation(
 
     if (ambientDemo) topSpeed = 28;
     if (kart.boostTimer > 0) topSpeed += speedParams.boostBonus;
-    topSpeed *= surfaceResponse.topSpeedMultiplier;
-    const surfaceAcceleration = weatherPhys.accelMult * surfaceResponse.accelerationMultiplier;
+    const recoveryScale = kart.recoveryPenaltyTimer > 0 ? 0.42 : 1;
+    topSpeed *= surfaceResponse.topSpeedMultiplier *
+      (kart.recoveryPenaltyTimer > 0 ? 0.78 : 1);
+    const surfaceAcceleration =
+      weatherPhys.accelMult * surfaceResponse.accelerationMultiplier * recoveryScale;
 
     if (kart.hitSlowTimer > 0 && kart.starTimer <= 0) {
       // Progressive deceleration curve instead of stopping the kart cold
@@ -656,7 +726,7 @@ export function stepRaceSimulation(
       if (kart.speed < topSpeed) {
         kart.speed = Math.min(
           topSpeed,
-          kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * dt,
+          kart.speed + speedParams.accel * 2.2 * surfaceResponse.accelerationMultiplier * recoveryScale * dt,
         );
       } else {
         // Preserve momentum when a kart enters sand or water during a boost;
@@ -871,6 +941,25 @@ export function stepRaceSimulation(
       kart.jumpY = rampFloorY;
     }
 
+    let missedMandatoryJump = false;
+    for (const gate of track.jumpGates ?? []) {
+      const previousGateDelta = wrapDeltaS(prevS, gate.s, track.totalLength);
+      const currentGateDelta = wrapDeltaS(kart.s, gate.s, track.totalLength);
+      const crossedGap = previousGateDelta < 0 && currentGateDelta >= 0;
+      const withinGapWidth = Math.abs(kart.lateral - gate.lateral) <= gate.width * 0.5;
+      if (crossedGap && withinGapWidth && !kart.airborne && kart.jumpY < 1.0) {
+        restoreKartAtLastSafePoint(kart, track, safeHalfWidth, 3.8);
+        missedMandatoryJump = true;
+        if (kart === primaryPlayer) {
+          events.playerMissedJump = true;
+          events.playerRecovered = true;
+        }
+        state.bannerText = '¡SALTO FALLIDO! · PENALIZACIÓN';
+        state.bannerTimer = 2.3;
+        break;
+      }
+    }
+
     // Visual pitch (nose-up on ramp or upward jump, gently nose-down on fall)
     const targetPitch = onRampSlope
       ? -0.22
@@ -966,7 +1055,7 @@ export function stepRaceSimulation(
     }
 
     // Lap progression tracking
-    if (!ambientDemo && !kart.finished) {
+    if (!ambientDemo && !kart.finished && !missedMandatoryJump) {
       const progress = kart.s / track.totalLength;
       if (progress > kart.maxProgress && progress - kart.maxProgress < 0.35) {
         kart.maxProgress = progress;
@@ -1031,6 +1120,15 @@ export function stepRaceSimulation(
     kart.worldX = worldX + updatedSample.ux * (nextSurfaceType === 'track' ? kart.jumpY : 0);
     kart.worldY = nextGroundY + kart.jumpY;
     kart.worldZ = worldZ + updatedSample.uz * (nextSurfaceType === 'track' ? kart.jumpY : 0);
+
+    if (nextSurfaceType === 'track' && !kart.airborne &&
+      Math.abs(kart.lateral) < safeHalfWidth * 0.78 &&
+      kart.hitSpinTimer <= 0 && kart.wallScrapeTimer <= 0 &&
+      kart.recoveryPenaltyTimer <= 0.25 &&
+      Math.abs(wrapDeltaS(kart.s, kart.lastSafeS, track.totalLength)) >= 9) {
+      kart.lastSafeS = kart.s;
+      kart.lastSafeLateral = kart.lateral;
+    }
 
     if (kart === primaryPlayer && !ambientDemo && nextSurfaceType !== previousSurfaceType) {
       events.playerSurfaceChanged = nextSurfaceType;
