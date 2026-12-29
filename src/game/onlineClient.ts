@@ -59,6 +59,10 @@ class OnlineRaceClient {
     }
   }
 
+  hasResumeSessionFor(code: string): boolean {
+    return this.loadResumeSession()?.code === code;
+  }
+
   setCallbacks(cb: OnlineClientCallbacks) {
     this.callbacks = cb;
   }
