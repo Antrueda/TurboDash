@@ -20,6 +20,7 @@ import {
   computeTireEmissionProfile,
   createTireEmissionProfile,
 } from '../game/tireParticleSystem';
+import { computeWheelSuspensionPose } from '../game/vehicleDynamics';
 import {
   buildTrackAndEnvironment,
   createAllKartRigs,
@@ -2184,6 +2185,22 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.steeringWheel.position.y = wheelY;
         rig.allWheels.forEach((w) => {
           w.rotation.x = kart.wheelSpin;
+        });
+        // Four independent wheel pivots add subtle surface chatter, airborne
+        // droop and collision travel without creating render-loop allocations.
+        rig.wheelPivots.forEach((pivot, wheelIndex) => {
+          const suspension = computeWheelSuspensionPose({
+            wheelIndex,
+            wheelSpin: kart.wheelSpin,
+            speed: kart.speed,
+            surfaceType: kart.surfaceType,
+            airborne: kart.airborne,
+            jumpVy: kart.jumpVy,
+            impactIntensity: kart.impactIntensity,
+            impactStaggerTimer: kart.impactStaggerTimer,
+          });
+          pivot.position.y = rig.wheelRestY[wheelIndex] + suspension.offsetY;
+          pivot.rotation.z = suspension.camber;
         });
 
         // Articulated Driver Arm, Shoulder, Gear-Shift & Impact Kinematics
