@@ -723,3 +723,25 @@ test('a kart outside the guardrail adopts terrain height and surface state', () 
   assert.ok(Number.isFinite(player.surfaceGroundY));
   assert.ok(Math.abs(player.worldY - (player.surfaceGroundY + player.jumpY)) < 0.001);
 });
+
+test('boost momentum is reduced gradually when the kart enters deep water', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.isPlayer)!;
+  player.lateral = track.halfWidth + 1.4;
+  player.surfaceType = 'water';
+  player.waterDepth = 2.3;
+  player.surfaceGroundY = -0.5;
+  player.speed = 34;
+  player.boostTimer = 1.2;
+
+  stepRaceSimulation(
+    state,
+    { ...IDLE_INPUT, throttle: true },
+    { ...DEFAULT_ACCESSIBILITY, autoAccelerate: false },
+    0.05,
+  );
+
+  assert.ok(player.speed > 26, `Expected off-road boost momentum to bleed gradually, got ${player.speed}`);
+});
