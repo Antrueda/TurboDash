@@ -20,7 +20,11 @@ import {
   computeTireEmissionProfile,
   createTireEmissionProfile,
 } from '../game/tireParticleSystem';
-import { computeWheelSuspensionPose } from '../game/vehicleDynamics';
+import {
+  computeWheelSuspensionPose,
+  createWheelSuspensionPose,
+  type WheelSuspensionInput,
+} from '../game/vehicleDynamics';
 import {
   buildTrackAndEnvironment,
   createAllKartRigs,
@@ -84,6 +88,17 @@ const _zAxis = new THREE.Vector3(0, 0, 1);
 const _armDir = new THREE.Vector3();
 const _armPose = createDriverArmPose();
 const _tireProfile = createTireEmissionProfile();
+const _wheelSuspensionInput: WheelSuspensionInput = {
+  wheelIndex: 0,
+  wheelSpin: 0,
+  speed: 0,
+  surfaceType: 'track',
+  airborne: false,
+  jumpVy: 0,
+  impactIntensity: 0,
+  impactStaggerTimer: 0,
+};
+const _wheelSuspensionPose = createWheelSuspensionPose();
 const _sparkVelDir = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
@@ -2188,20 +2203,23 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         });
         // Four independent wheel pivots add subtle surface chatter, airborne
         // droop and collision travel without creating render-loop allocations.
-        rig.wheelPivots.forEach((pivot, wheelIndex) => {
-          const suspension = computeWheelSuspensionPose({
-            wheelIndex,
-            wheelSpin: kart.wheelSpin,
-            speed: kart.speed,
-            surfaceType: kart.surfaceType,
-            airborne: kart.airborne,
-            jumpVy: kart.jumpVy,
-            impactIntensity: kart.impactIntensity,
-            impactStaggerTimer: kart.impactStaggerTimer,
-          });
+        for (let wheelIndex = 0; wheelIndex < rig.wheelPivots.length; wheelIndex++) {
+          const pivot = rig.wheelPivots[wheelIndex];
+          _wheelSuspensionInput.wheelIndex = wheelIndex;
+          _wheelSuspensionInput.wheelSpin = kart.wheelSpin;
+          _wheelSuspensionInput.speed = kart.speed;
+          _wheelSuspensionInput.surfaceType = kart.surfaceType;
+          _wheelSuspensionInput.airborne = kart.airborne;
+          _wheelSuspensionInput.jumpVy = kart.jumpVy;
+          _wheelSuspensionInput.impactIntensity = kart.impactIntensity;
+          _wheelSuspensionInput.impactStaggerTimer = kart.impactStaggerTimer;
+          const suspension = computeWheelSuspensionPose(
+            _wheelSuspensionInput,
+            _wheelSuspensionPose,
+          );
           pivot.position.y = rig.wheelRestY[wheelIndex] + suspension.offsetY;
           pivot.rotation.z = suspension.camber;
-        });
+        }
 
         // Articulated Driver Arm, Shoulder, Gear-Shift & Impact Kinematics
         computeDriverArmPose(
