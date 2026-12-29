@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canKartCrossTrackRail,
   createInitialRaceState,
+  getKartSurfaceResponse,
+  sampleKartSurface,
   stepRaceSimulation,
   triggerKartItem,
 } from './physics';
@@ -671,4 +674,52 @@ test('Drift release awards a mini-turbo only after the charge threshold', () => 
   const shortRelease = stepRaceSimulation(shortState, IDLE_INPUT, settings, 0.05);
   assert.equal(shortRelease.playerBoosted, false);
   assert.equal(shortPlayer.boostTimer, 0);
+});
+
+
+test('guardrails only allow an exit when the kart clears the rail during a jump', () => {
+  assert.equal(canKartCrossTrackRail(7.1, 7.6, 7.25, 0.97), false);
+  assert.equal(canKartCrossTrackRail(7.1, 7.6, 7.25, 0.98), true);
+  assert.equal(canKartCrossTrackRail(7.6, 8.0, 7.25, 1.4), false);
+});
+
+test('grass, sand and water apply progressively stronger driving penalties', () => {
+  const trackSurface = getKartSurfaceResponse('track');
+  const grass = getKartSurfaceResponse('grass');
+  const sand = getKartSurfaceResponse('sand');
+  const shallowWater = getKartSurfaceResponse('water', 0.4);
+  const deepWater = getKartSurfaceResponse('water', 2.3);
+
+  assert.equal(trackSurface.topSpeedMultiplier, 1);
+  assert.ok(grass.topSpeedMultiplier < trackSurface.topSpeedMultiplier);
+  assert.ok(sand.topSpeedMultiplier < grass.topSpeedMultiplier);
+  assert.ok(deepWater.topSpeedMultiplier < shallowWater.topSpeedMultiplier);
+  assert.ok(deepWater.coastDrag > shallowWater.coastDrag);
+});
+
+test('Pista Naranja off-road sampling distinguishes river water, sandy banks and grass', () => {
+  const track = TRACKS[0];
+  const water = sampleKartSurface(track, -90, -45, track.halfWidth + 2);
+  const sand = sampleKartSurface(track, -90, 5, track.halfWidth + 2);
+  const grass = sampleKartSurface(track, -230, 210, track.halfWidth + 2);
+
+  assert.equal(water.type, 'water');
+  assert.ok(water.depth > 2.0);
+  assert.equal(sand.type, 'sand');
+  assert.equal(grass.type, 'grass');
+});
+
+test('a kart outside the guardrail adopts terrain height and surface state', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.isPlayer)!;
+  player.lateral = track.halfWidth + 1.4;
+  player.speed = 20;
+
+  stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 1 / 60);
+
+  assert.equal(player.surfaceType, 'grass');
+  assert.ok(Number.isFinite(player.surfaceGroundY));
+  assert.ok(Math.abs(player.worldY - (player.surfaceGroundY + player.jumpY)) < 0.001);
 });
