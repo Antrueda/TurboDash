@@ -4,7 +4,9 @@ import {
   chooseTerrainLodTier,
   getTerrainLodSegments,
   getTerrainProtectedRadius,
+  getTerrainSurfaceBlend,
   samplePerimeterTerrainHeight,
+  sampleTrackAwareTerrainHeight,
 } from './terrain';
 
 test('terrain protection includes the full track width and an edge margin', () => {
@@ -89,4 +91,63 @@ test('software-compatible terrain uses reduced geometry for every tier', () => {
   assert.equal(getTerrainLodSegments('high', true), 12);
   assert.equal(getTerrainLodSegments('medium', true), 6);
   assert.equal(getTerrainLodSegments('low', true), 4);
+});
+
+
+test('track-aware terrain rises close to the road while preserving clearance', () => {
+  const height = sampleTrackAwareTerrainHeight(0, 0, {
+    isNight: false,
+    landscapeStyle: 'green-meadow',
+    trackSamples: [{ x: 0, y: 8, z: 0 }],
+    trackHalfWidth: 8.5,
+  });
+
+  assert.ok(Math.abs(height - 6.1) < 0.001);
+  assert.ok(height < 8 - 1.8, 'Terrain must remain below the road surface');
+});
+
+test('landscape profiles produce visibly different terrain elevations', () => {
+  const common = {
+    isNight: true,
+    trackSamples: [],
+    trackHalfWidth: 8.5,
+  };
+  const meadow = sampleTrackAwareTerrainHeight(42, -28, {
+    ...common,
+    landscapeStyle: 'green-meadow',
+  });
+  const highlands = sampleTrackAwareTerrainHeight(42, -28, {
+    ...common,
+    landscapeStyle: 'misty-highlands',
+  });
+  const craters = sampleTrackAwareTerrainHeight(42, -28, {
+    ...common,
+    landscapeStyle: 'crater-ridges',
+  });
+
+  assert.notEqual(meadow, highlands);
+  assert.notEqual(highlands, craters);
+});
+
+test('coastal terrain fades to sea level while inland terrain keeps relief', () => {
+  const options = {
+    isNight: false,
+    landscapeStyle: 'coastal-cliffs' as const,
+    trackSamples: [],
+    trackHalfWidth: 8.5,
+  };
+
+  assert.ok(sampleTrackAwareTerrainHeight(45, 20, options) > 0);
+  assert.equal(sampleTrackAwareTerrainHeight(110, 20, options), 0);
+});
+
+test('terrain blends rocky slopes and damp river banks independently', () => {
+  const flat = getTerrainSurfaceBlend(0.08, 18, true);
+  const steep = getTerrainSurfaceBlend(0.9, 18, true);
+  const dry = getTerrainSurfaceBlend(0.9, 80, true);
+
+  assert.equal(flat.rock, 0);
+  assert.ok(steep.rock > 0.9);
+  assert.ok(steep.dampBank > 0.9);
+  assert.equal(dry.dampBank, 0);
 });
