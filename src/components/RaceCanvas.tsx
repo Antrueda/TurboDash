@@ -2369,6 +2369,15 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       resizeObs.disconnect();
       arcadeAudio.stopEngine();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      window.removeEventListener('keydown', onFreeCameraKeyDown);
+      window.removeEventListener('keyup', onFreeCameraKeyUp);
+      renderer.domElement.removeEventListener('pointerdown', onFreeCameraPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onFreeCameraPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onFreeCameraPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onFreeCameraPointerUp);
+      renderer.domElement.removeEventListener('wheel', onFreeCameraWheel);
+      renderer.domElement.removeEventListener('contextmenu', onFreeCameraContextMenu);
+      freeCameraKeys.clear();
       if (trackScene) trackScene.dispose();
       if (disposeKartBase) disposeKartBase();
       rainGeo.dispose();
