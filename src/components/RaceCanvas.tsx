@@ -776,7 +776,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       // Lower sun / moon angles create readable long shadows and stronger surface relief.
       // Keep the shadow camera centred on the course origin for both biomes.
       const isNight = track.biome === 'starry_night';
-      sunLight.position.set(isNight ? -68 : 78, isNight ? 46 : 58, isNight ? -56 : 66);
+      // Match the light source to the visible sun / moon placed by sceneBuilder.
+      sunLight.position.set(isNight ? 140 : -145, isNight ? 44 : 58, -175);
       sunLight.target.position.set(0, 0, 0);
       sunLight.target.updateMatrixWorld();
       sunLight.shadow.needsUpdate = true;
