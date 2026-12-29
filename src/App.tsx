@@ -31,7 +31,7 @@ import {
   WeatherMode,
 } from './game/types';
 
-const DEFAULT_TRACK = TRACKS.find((track) => track.id === 'caldera-roja') ?? TRACKS[0];
+const DEFAULT_TRACK = TRACKS[0];
 
 const ACCESSIBILITY_STORAGE_KEY = 'turbopista_accessibility_v1';
 const PRESETS_STORAGE_KEY = 'turbopista_presets_v1';
