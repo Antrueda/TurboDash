@@ -117,3 +117,35 @@ export function samplePerimeterTerrainHeight(
 
   return Math.max(0, landformHeight) * transition;
 }
+
+
+/**
+ * Select a deterministic geometry density for a terrain sector based on its
+ * distance from the elevation transition band around the protected track.
+ * Lower-detail sectors remain on the horizon; dense sectors frame the hills
+ * closest to the playable area.
+ */
+export function getTerrainLodSegments(
+  minSectorRadius: number,
+  maxSectorRadius: number,
+  protectedRadius: number,
+  blendDistance = DEFAULT_BLEND_DISTANCE,
+  lowQuality = false,
+): number {
+  const bandStart = Math.max(0, protectedRadius);
+  const bandEnd = bandStart + Math.max(1, blendDistance);
+  const distanceFromBand = Math.max(
+    bandStart - maxSectorRadius,
+    minSectorRadius - bandEnd,
+    0,
+  );
+
+  const fullQualitySegments =
+    distanceFromBand <= 28 ? 24 :
+    distanceFromBand <= 120 ? 12 :
+    6;
+
+  return lowQuality
+    ? Math.max(4, Math.floor(fullQualitySegments / 2))
+    : fullQualitySegments;
+}
