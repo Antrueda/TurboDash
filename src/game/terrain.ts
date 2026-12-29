@@ -290,7 +290,7 @@ export function sampleTrackAwareTerrainHeight(
   if (options.trackSamples.length > 0) {
     let nearestDistanceSq = Infinity;
     let nearestRoadY = 0;
-    const stride = Math.max(1, Math.floor(options.trackSamples.length / 220));
+    const stride = Math.max(1, Math.ceil(options.trackSamples.length / 180));
 
     for (let i = 0; i < options.trackSamples.length; i += stride) {
       const sample = options.trackSamples[i];
