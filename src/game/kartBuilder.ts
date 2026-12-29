@@ -1370,6 +1370,7 @@ function buildKartRig(
     fallbackBodyGroup.visible = false;
     model.name = `OptimizedKart_${preset.bodyStyle}`;
     bodyGroup.add(model);
+    console.info(`[TurboDash] GLB kart ready: ${preset.bodyStyle}`);
   }).catch((error: unknown) => {
     console.warn('[TurboDash] Could not attach optimized kart; using procedural fallback.', error);
   });
