@@ -117,7 +117,7 @@ test('terrain is cut below the underside of a banked road deck', () => {
 
 test('terrain clearance fades outside the track shoulder without a hard trench edge', () => {
   const center = constrainTerrainBelowTrack(12, 0, 8, 0, 8.5, 0.8, 18);
-  const shoulder = constrainTerrainBelowTrack(12, 10.75, 8, 0, 8.5, 0.8, 18);
+  const shoulder = constrainTerrainBelowTrack(12, 19.75, 8, 0, 8.5, 0.8, 18);
   const outside = constrainTerrainBelowTrack(12, 40, 8, 0, 8.5, 0.8, 18);
 
   assert.ok(center < shoulder);
