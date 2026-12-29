@@ -22,6 +22,31 @@ decoración procedural de respaldo. La licencia CC0 corresponde a los archivos d
 si en el futuro el juego consume el API en vivo de Poly Haven, deberá mantenerse además el
 crédito visible solicitado para el uso de ese API.
 
+
+## Karts y materiales PBR
+
+Las carrocerías jugables actuales se construyen con geometría procedural de Three.js (no se
+redistribuye un modelo de terceros). El rediseño añade:
+
+- **Fórmula:** nariz más afilada, alerón de dos planos, halo y tomas laterales.
+- **Deportivo GT:** laterales esculpidos, cabina/canopy más envolvente y parrilla frontal.
+- **Buggy:** jaula tubular completa, ruedas de mayor tamaño y focos de rally.
+
+La livery conserva los colores elegidos por el jugador y se apoya en un conjunto PBR compartido:
+albedo metálico con partículas, normal y roughness de pintura; tejido de carbono; caucho con
+dibujo de bloques, canales de drenaje y sipes. Se generan mapas de respaldo localmente para que
+las texturas de los karts no dependan de una conexión externa.
+
+### Poly Haven — Rubberized Track
+
+| Asset | Uso | Página | Mapas opcionales |
+|---|---|---|---|
+| Rubberized Track | Grano fino de caucho para los neumáticos | https://polyhaven.com/a/rubberized_track | Diffuse, Normal GL y Roughness, 1K |
+
+Este asset es CC0. Los tres mapas se solicitan de manera opcional al CDN de Poly Haven. Mientras
+se descargan —o si la red no está disponible— se mantienen visibles los mapas PBR generados
+localmente. En equipos de bajo rendimiento la resolución local se reduce automáticamente.
+
 ## Blendkit (antes BlenderKit) — flujo para nuevos assets
 
 Blendkit ofrece modelos gratuitos y de pago. Antes de incluir un modelo en el juego:
@@ -36,6 +61,13 @@ Blendkit ofrece modelos gratuitos y de pago. Antes de incluir un modelo en el ju
 
 Los assets de Blendkit no se descargan automáticamente desde el sitio. Solo se integran al
 repositorio después de verificar el archivo y su licencia específica.
+
+### Candidato revisado (no integrado todavía)
+
+- **Low Poly JDM Sports Car (Skyline)**, Sachin H: https://www.blendkit.com/asset-gallery-detail/ab0b231a-8351-422f-b55f-108faa77641d/
+- Figura como recurso gratuito con licencia **Royalty Free**. La ficha indica 3.803 polígonos y 598 KiB.
+- No forma parte del build actual: para integrarlo habría que descargarlo desde Blendkit, exportar una versión GLB optimizada y verificar materiales, UV, orientación y derechos de redistribución del archivo final.
+
 
 ## Reglas visuales de los biomas
 
