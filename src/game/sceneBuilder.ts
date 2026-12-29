@@ -880,23 +880,20 @@ function buildBiomeScenery(
 
   // The river water is a narrow, horizontal ribbon with a tapered source and
   // a widened mouth that fades under the sea plane.
-  const riverMap = waterSet.map.clone();
+  // Match the coastal Water shader's base blue and normal map. The river
+  // keeps a lightweight PBR material because its curved ribbon does not need
+  // a second planar-reflection render target.
   const riverNormalMap = waterSet.normalMap.clone();
-  const riverRoughnessMap = waterSet.roughnessMap.clone();
-  riverMap.repeat.set(1, 1);
   riverNormalMap.repeat.set(1, 1);
-  riverRoughnessMap.repeat.set(1, 1);
 
   const waterMat = new THREE.MeshStandardMaterial({
-    map: riverMap,
     normalMap: riverNormalMap,
-    roughnessMap: riverRoughnessMap,
-    normalScale: new THREE.Vector2(0.24, 0.24),
-    color: isNight ? '#789ab8' : '#78b5ca',
-    roughness: 0.58,
-    metalness: isNight ? 0.12 : 0.06,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    color: isNight ? '#17436d' : '#087cae',
+    roughness: 0.48,
+    metalness: isNight ? 0.12 : 0.04,
     emissive: isNight ? '#073c68' : '#07506b',
-    emissiveIntensity: isNight ? 0.12 : 0.035,
+    emissiveIntensity: isNight ? 0.1 : 0.02,
     vertexColors: true,
     transparent: true,
     opacity: 0.94,
@@ -912,7 +909,7 @@ function buildBiomeScenery(
   riverMesh.renderOrder = 2;
   riverMesh.receiveShadow = true;
   group.add(riverMesh);
-  disposables.push(riverGeo, riverMap, riverNormalMap, riverRoughnessMap, waterMat);
+  disposables.push(riverGeo, riverNormalMap, waterMat);
 
   let coastalWater: Water | null = null;
   if (!isNight) {
