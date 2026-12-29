@@ -5,6 +5,13 @@ export type TouchControlMode = 'buttons' | 'swipe';
 export type SpeedClass = '50cc' | '100cc' | '150cc';
 export type ItemType = 'none' | 'turbo' | 'triple_boost' | 'star';
 export type TrackBiome = 'coastal_day' | 'starry_night';
+export type TerrainLandscapeStyle =
+  | 'coastal-river-valley'
+  | 'coastal-cliffs'
+  | 'green-meadow'
+  | 'starry-highlands'
+  | 'crater-ridges'
+  | 'misty-highlands';
 export type KartBodyStyle = 'formula' | 'sport' | 'buggy';
 export type WeatherCondition = 'sunny' | 'rain' | 'fog';
 export type WeatherMode = WeatherCondition | 'dynamic';
@@ -106,6 +113,7 @@ export interface TrackDef {
   name: string;
   subtitle: string;
   biome: TrackBiome;
+  landscapeStyle?: TerrainLandscapeStyle;
   defaultWeather: WeatherMode;
   chaosLevel: ChaosLevel;
   isCustom?: boolean;
