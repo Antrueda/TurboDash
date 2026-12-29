@@ -150,6 +150,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     hud.weather === 'rain' ? CloudRain : hud.weather === 'fog' ? CloudFog : Sun;
   const weatherLabel = getWeatherLabel(hud.weather);
   const gripPct = Math.round(hud.gripFactor * 100);
+  const surfaceLabel =
+    hud.surfaceType === 'water' ? 'AGUA' :
+    hud.surfaceType === 'sand' ? 'ARENA' :
+    hud.surfaceType === 'grass' ? 'HIERBA' : 'PISTA';
+  const surfaceTextClass =
+    hud.surfaceType === 'water' ? 'text-sky-300' :
+    hud.surfaceType === 'sand' ? 'text-amber-200' :
+    hud.surfaceType === 'grass' ? 'text-lime-300' : 'text-emerald-300';
   const weatherTextClass =
     hud.weather === 'rain'
       ? 'text-sky-300'
