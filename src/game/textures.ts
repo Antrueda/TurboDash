@@ -41,10 +41,12 @@ export interface PbrTextureSet {
 export interface KartMaps {
   carbon: PbrTextureSet;
   tireTread: {
+    map: THREE.Texture;
     normalMap: THREE.Texture;
     roughnessMap: THREE.Texture;
     normalScale: number;
   };
+  paintFlakeMap: THREE.Texture;
   paintFlakeNormal: THREE.Texture;
   paintRoughnessMap: THREE.Texture;
   suitFabric: {
@@ -946,31 +948,54 @@ function buildCarbonRoughness(size: number): Float32Array {
 }
 
 function buildTireTreadMaps(size: number): {
+  albedo: Uint8Array;
   height: Float32Array;
   roughness: Float32Array;
 } {
-  // 2:1 layout matching the legacy 128x64 tread sleeve design (block alternation)
+  // 2:1 tile. Staggered chevron blocks, three drainage grooves and shoulder
+  // sipes give the tyre a real racing-compound read instead of a flat black tube.
   const width = size;
   const heightPx = Math.max(8, Math.floor(size / 2));
+  const albedo = new Uint8Array(width * heightPx * 4);
   const height = new Float32Array(width * heightPx);
   const roughness = new Float32Array(width * heightPx);
+
   for (let y = 0; y < heightPx; y++) {
     for (let x = 0; x < width; x++) {
-      const u = (x / width) * 128;
-      const v = (y / heightPx) * 64;
-      const bx = u % 32;
-      const blockA = bx >= 3 && bx <= 17 && v >= 4 && v <= 26;
-      const blockB = bx >= 17 && bx <= 31 && v >= 38 && v <= 60;
-      const centerGroove = v >= 29 && v <= 35;
-      const grain = (hash2(x, y, 19) - 0.5) * 0.05;
-      let h = 0.4 + grain;
-      if (blockA || blockB) h = 0.72 + grain;
-      if (centerGroove) h = 0.22 + grain;
+      const u = (x / width) * 64;
+      const v = (y / heightPx) * 32;
+      const row = Math.floor(v / 8);
+      const offset = row % 2 === 0 ? 0 : 16;
+      const laneU = ((u + offset) % 32 + 32) % 32;
+      const laneV = v % 8;
+      const shoulder = laneV < 1.2 || laneV > 6.8;
+      const centerGroove = laneU > 14.3 && laneU < 17.7;
+      const outerGroove = (laneU > 2.0 && laneU < 3.2) || (laneU > 28.8 && laneU < 30.0);
+      const blockA = laneU > 4.1 && laneU < 13.7 && laneV > 1.0 && laneV < 6.7;
+      const blockB = laneU > 18.3 && laneU < 27.9 && laneV > 1.0 && laneV < 6.7;
+      const siping = (Math.floor(u * 2.4 + row * 3) % 7 === 0) && (blockA || blockB);
+      const grain = (hash2(x, y, 19) - 0.5) * 0.055;
+
+      let h = 0.39 + grain;
+      if (blockA || blockB) h = (siping ? 0.56 : 0.76) + grain;
+      if (centerGroove || outerGroove) h = 0.17 + grain;
+      if (shoulder) h = 0.32 + grain;
       height[y * width + x] = clamp01(h);
-      roughness[y * width + x] = blockA || blockB ? 0.84 : 0.92;
+
+      const rough = shoulder ? 0.88 : blockA || blockB ? 0.82 : 0.95;
+      roughness[y * width + x] = rough + grain * 0.25;
+
+      const rubberBase = shoulder ? 33 : blockA || blockB ? 41 : 21;
+      const wear = 0.88 + hash2(x, y, 37) * 0.16 + grain;
+      const value = Math.max(8, Math.min(64, rubberBase * wear));
+      const o = (y * width + x) * 4;
+      albedo[o] = Math.round(value * 0.88);
+      albedo[o + 1] = Math.round(value * 0.94);
+      albedo[o + 2] = Math.round(value);
+      albedo[o + 3] = 255;
     }
   }
-  return { height, roughness };
+  return { albedo, height, roughness };
 }
 
 function buildFlakeField(size: number): Float32Array {
@@ -985,13 +1010,32 @@ function buildFlakeField(size: number): Float32Array {
   return field;
 }
 
+function buildPaintFlakeAlbedo(size: number): Uint8Array {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const coarse = hash2(Math.floor(x / 2), Math.floor(y / 2), 241);
+      const fine = hash2(x, y, 251);
+      const sparkle = coarse > 0.989 ? 1 : coarse > 0.965 ? 0.45 : 0;
+      const value = Math.round(224 + fine * 18 + sparkle * 13);
+      const o = (y * size + x) * 4;
+      data[o] = value;
+      data[o + 1] = value;
+      data[o + 2] = Math.min(255, value + 2);
+      data[o + 3] = 255;
+    }
+  }
+  return data;
+}
+
 function buildPaintRoughnessField(size: number): Float32Array {
   const field = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const flake = hash2(x, y, 173);
       const micro = hash2(x, y, 179);
-      field[y * size + x] = clamp01(0.76 + flake * 0.17 + micro * 0.07);
+      const broad = fbm(x / size, y / size, { period: 4, octaves: 2, seed: 263 });
+      field[y * size + x] = clamp01(0.62 + flake * 0.14 + micro * 0.06 + broad * 0.12);
     }
   }
   return field;
@@ -1016,7 +1060,7 @@ function buildFabricField(size: number): { height: Float32Array; roughness: Floa
 
 function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const anisotropy = opts.anisotropy;
-  const size = opts.lowQuality ? 64 : 128;
+  const size = opts.lowQuality ? 64 : 256;
 
   const carbon = buildCarbonWeave(size);
   const carbonRepeat: [number, number] = [8, 8];
@@ -1045,6 +1089,14 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const treadSize = size * 2;
   const tread = buildTireTreadMaps(treadSize);
   const treadRepeat: [number, number] = [4, 1];
+  const treadMap = makeDataTexture(
+    tread.albedo,
+    treadSize,
+    treadSize / 2,
+    true,
+    anisotropy,
+    treadRepeat,
+  );
   const treadNormal = makeDataTexture(
     heightFieldToNormal(treadSize, treadSize / 2, tread.height, 11),
     treadSize,
@@ -1062,8 +1114,16 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     treadRepeat,
   );
 
-  const flakeSize = opts.lowQuality ? 64 : 128;
-  const flakeRepeat: [number, number] = [10, 10];
+  const flakeSize = opts.lowQuality ? 64 : 192;
+  const flakeRepeat: [number, number] = [8, 8];
+  const paintFlakeMap = makeDataTexture(
+    buildPaintFlakeAlbedo(flakeSize),
+    flakeSize,
+    flakeSize,
+    true,
+    anisotropy,
+    flakeRepeat,
+  );
   const paintFlakeNormal = makeDataTexture(
     heightFieldToNormal(flakeSize, flakeSize, buildFlakeField(flakeSize), 1.4),
     flakeSize,
@@ -1105,7 +1165,8 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
 
   return {
     carbon: carbonSet,
-    tireTread: { normalMap: treadNormal, roughnessMap: treadRoughness, normalScale: 0.9 },
+    tireTread: { map: treadMap, normalMap: treadNormal, roughnessMap: treadRoughness, normalScale: 1.15 },
+    paintFlakeMap,
     paintFlakeNormal,
     paintRoughnessMap,
     suitFabric,
