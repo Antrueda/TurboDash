@@ -20,6 +20,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function createWheelSuspensionPose(): WheelSuspensionPose {
+  return { offsetY: 0, camber: 0 };
+}
+
 /**
  * Lightweight visual-only suspension response. Each wheel receives a distinct
  * phase so the kart reacts progressively to surface texture instead of moving
@@ -28,6 +32,7 @@ function clamp(value: number, min: number, max: number): number {
  */
 export function computeWheelSuspensionPose(
   input: WheelSuspensionInput,
+  out: WheelSuspensionPose = createWheelSuspensionPose(),
 ): WheelSuspensionPose {
   const speedBlend = clamp(Math.abs(input.speed) / 38, 0, 1);
   const surfaceAmplitude =
@@ -64,5 +69,7 @@ export function computeWheelSuspensionPose(
     0.055,
   );
 
-  return { offsetY, camber };
+  out.offsetY = offsetY;
+  out.camber = camber;
+  return out;
 }
