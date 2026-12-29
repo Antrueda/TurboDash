@@ -878,5 +878,5 @@ export const TRACKS: TrackDef[] = [
       { t: 0.15, count: 3 }, { t: 0.38, count: 3 },
       { t: 0.63, count: 3 }, { t: 0.85, count: 3 },
     ],
-  }),  }),
+  }),
 ];
