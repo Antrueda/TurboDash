@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chooseTerrainLodTier,
   getTerrainLodSegments,
   getTerrainProtectedRadius,
   samplePerimeterTerrainHeight,
@@ -68,18 +69,24 @@ test('day and night biomes use stable but distinct terrain shapes', () => {
 });
 
 
-test('terrain sectors use more geometry near the hill transition band', () => {
-  assert.equal(getTerrainLodSegments(170, 250, 180), 24);
-  assert.equal(getTerrainLodSegments(260, 340, 135), 12);
-  assert.equal(getTerrainLodSegments(410, 460, 135), 6);
+test('camera distance selects high, medium and low terrain tiers', () => {
+  assert.equal(chooseTerrainLodTier(100), 'high');
+  assert.equal(chooseTerrainLodTier(250), 'medium');
+  assert.equal(chooseTerrainLodTier(420), 'low');
 });
 
-test('low-quality terrain sectors reduce geometry density', () => {
-  assert.equal(getTerrainLodSegments(170, 250, 180, true), 12);
-  assert.equal(getTerrainLodSegments(410, 460, 135, true), 4);
+test('terrain LOD hysteresis avoids rapid changes near tier boundaries', () => {
+  assert.equal(chooseTerrainLodTier(205, 'high'), 'high');
+  assert.equal(chooseTerrainLodTier(230, 'high'), 'medium');
+  assert.equal(chooseTerrainLodTier(330, 'low'), 'medium');
+  assert.equal(chooseTerrainLodTier(120, 'low'), 'high');
 });
 
-
-test('fully protected flat sectors use the lowest geometry tier', () => {
-  assert.equal(getTerrainLodSegments(80, 120, 135), 6);
+test('software-compatible terrain uses reduced geometry for every tier', () => {
+  assert.equal(getTerrainLodSegments('high'), 24);
+  assert.equal(getTerrainLodSegments('medium'), 12);
+  assert.equal(getTerrainLodSegments('low'), 6);
+  assert.equal(getTerrainLodSegments('high', true), 12);
+  assert.equal(getTerrainLodSegments('medium', true), 6);
+  assert.equal(getTerrainLodSegments('low', true), 4);
 });
