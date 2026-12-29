@@ -1785,13 +1785,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
           { x: 0, z: -108, w: 26, h: 28, d: 16, color: '#0ea5e9' },
           { x: 64, z: -96, w: 16, h: 24, d: 16, color: '#10b981' },
         ]
-      : track.biome === 'tropical_dawn'
-        ? [
-            { x: -118, z: -72, w: 15, h: 18, d: 15, color: '#647a4f' },
-            { x: 116, z: -88, w: 18, h: 25, d: 18, color: '#788d59' },
-            { x: -94, z: 96, w: 16, h: 21, d: 16, color: '#536f47' },
-          ]
-        : [];
+: [];
 
   const roofMat = new THREE.MeshStandardMaterial({
     color: isNight ? '#38bdf8' : '#f8fafc',
@@ -1958,6 +1952,42 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   const updateWaterCaustics = (time: number) => {
     waterCausticsControllers.forEach((controller) => controller.setTime(time));
   };
+  if (track.biome === 'tropical_dawn') {
+    // Broken jungle temple fragments, not another city skyline.
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#657a52', roughness: 0.97, metalness: 0,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#356b45', roughness: 1,
+    });
+    const pillarGeo = new THREE.BoxGeometry(2.6, 9, 2.8);
+    const lintelGeo = new THREE.BoxGeometry(13, 2.6, 3.4);
+    const fallenGeo = new THREE.BoxGeometry(7.5, 1.8, 2.4);
+    for (let idx = 0; idx < 4; idx++) {
+      const angle = idx * (Math.PI * 2 / 4) + 0.45;
+      const radius = maxTrackExtent + 36 + (idx % 2) * 15;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 19)) continue;
+      const baseY = terrainHeightAt(x, z);
+      const rotation = -angle + Math.PI * 0.5;
+      const left = new THREE.Mesh(pillarGeo, stoneMat);
+      const right = new THREE.Mesh(pillarGeo, stoneMat);
+      left.position.set(x - 4.8, baseY + 4.5, z);
+      right.position.set(x + 4.8, baseY + 4.5, z);
+      left.rotation.y = rotation;
+      right.rotation.y = rotation;
+      const lintel = new THREE.Mesh(lintelGeo, stoneMat);
+      lintel.position.set(x, baseY + 9.7, z);
+      lintel.rotation.y = rotation;
+      const fallen = new THREE.Mesh(fallenGeo, mossMat);
+      fallen.position.set(x + (idx % 2 ? 3.4 : -3.4), baseY + 0.95, z + 5.1);
+      fallen.rotation.set(0.15, rotation + 0.32, 0.2);
+      group.add(left, right, lintel, fallen);
+    }
+    disposables.push(stoneMat, mossMat, pillarGeo, lintelGeo, fallenGeo);
+  }
+
   if (track.biome === 'volcanic_dusk' && track.routeStyle !== 'spiral' &&
       isClearOfTrack(0, 0, track.halfWidth + 28)) {
     const baseY = terrainHeightAt(0, 0);
