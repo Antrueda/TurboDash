@@ -1811,6 +1811,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       }
 
+      // Keep terrain detail around both local split-screen cameras; visibility
+      // changes only when a sector crosses an LOD threshold.
+      trackScene?.updateTerrainLod(camera, shouldSplit ? camera2 : undefined);
+
       if (bloomPass) {
         // Use the strongest active human-player effect so split-screen P2 also
         // gets the correct response without adding another post-processing pass.
