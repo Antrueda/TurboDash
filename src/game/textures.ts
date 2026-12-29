@@ -140,6 +140,54 @@ function applyRepeat(tex: THREE.Texture, repeat: [number, number]): void {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
 }
+  
+function makePixelCanvasTexture(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  isColor: boolean,
+  anisotropy: number,
+  repeat: [number, number],
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not create kart texture canvas');
+  const image = ctx.createImageData(width, height);
+  image.data.set(pixels);
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeat[0], repeat[1]);
+  texture.anisotropy = anisotropy;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+// Poly Haven CC0 tire compound detail is an optional enhancement. The generated
+// CanvasTextures above are immediately usable; successful downloads replace
+// only their image, while a failed request leaves the local PBR fallback intact.
+function loadOptionalPolyHavenMap(target: THREE.Texture, url: string): void {
+  const loader = new THREE.TextureLoader();
+  loader.load(
+    url,
+    (loaded) => {
+      target.image = loaded.image;
+      target.needsUpdate = true;
+      loaded.dispose();
+    },
+    undefined,
+    (error: unknown) => {
+      console.warn('[TurboDash] Poly Haven texture unavailable; using procedural fallback.', error);
+    },
+  );
+}
+
 
 type RGB = [number, number, number];
 
@@ -1089,7 +1137,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const treadSize = size * 2;
   const tread = buildTireTreadMaps(treadSize);
   const treadRepeat: [number, number] = [4, 1];
-  const treadMap = makeDataTexture(
+  const treadMap = makePixelCanvasTexture(
     tread.albedo,
     treadSize,
     treadSize / 2,
@@ -1097,7 +1145,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     anisotropy,
     treadRepeat,
   );
-  const treadNormal = makeDataTexture(
+  const treadNormal = makePixelCanvasTexture(
     heightFieldToNormal(treadSize, treadSize / 2, tread.height, 11),
     treadSize,
     treadSize / 2,
@@ -1105,13 +1153,28 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     anisotropy,
     treadRepeat,
   );
-  const treadRoughness = makeDataTexture(
+  const treadRoughness = makePixelCanvasTexture(
     heightFieldToGray(treadSize, treadSize / 2, tread.roughness, 0, 1),
     treadSize,
     treadSize / 2,
     false,
     anisotropy,
     treadRepeat,
+  );
+
+  // Poly Haven's Rubberized Track maps (CC0, 1K) add scanned micro-grain to
+  // the tyre tread. The local albedo/normal/roughness maps remain the fallback.
+  loadOptionalPolyHavenMap(
+    treadMap,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubberized_track/rubberized_track_diff_1k.jpg',
+  );
+  loadOptionalPolyHavenMap(
+    treadNormal,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubberized_track/rubberized_track_nor_gl_1k.jpg',
+  );
+  loadOptionalPolyHavenMap(
+    treadRoughness,
+    'https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/rubberized_track/rubberized_track_rough_1k.png',
   );
 
   const flakeSize = opts.lowQuality ? 64 : 192;
