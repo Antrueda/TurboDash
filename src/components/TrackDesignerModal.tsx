@@ -162,7 +162,9 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
   };
 
   const setBiome = (biome: TrackBiome) => {
-    setBlueprint((prev) => ({ ...prev, biome }));
+    // Clear an old explicit landscape override so the selected biome can
+    // resolve its own compatible default landscape.
+    setBlueprint((prev) => ({ ...prev, biome, landscapeStyle: undefined }));
   };
 
   const setWeather = (weather: WeatherMode) => {
