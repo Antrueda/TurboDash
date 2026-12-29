@@ -6,6 +6,7 @@ import {
   buildRiverSurfaceGeometry,
   getDistanceToRiverPath,
   getRiverChannelTerrainHeight,
+  RIVER_CENTERLINE_POINTS,
   COASTAL_WATER_LEVEL,
   RIVER_TERRAIN_BANK_HALF_WIDTH,
 } from './riverGeometry';
@@ -593,16 +594,9 @@ function buildBiomeScenery(
 
   // The river is a defining feature of Pista Naranja, not a generic prop
   // repeated across every coastal and night circuit.
-  const riverCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-170, 0, -76),
-    new THREE.Vector3(-150, 0, -66),
-    new THREE.Vector3(-120, 0, -54),
-    new THREE.Vector3(-90, 0, -45),
-    new THREE.Vector3(-5, 0, 12),
-    new THREE.Vector3(75, 0, 70),
-    new THREE.Vector3(150, 0, 110),
-    new THREE.Vector3(225, 0, 145),
-  ]);
+  const riverCurve = new THREE.CatmullRomCurve3(
+    RIVER_CENTERLINE_POINTS.map((point) => new THREE.Vector3(point.x, 0, point.z)),
+  );
   const riverPathSamples = hasRiverChannel ? riverCurve.getSpacedPoints(128) : [];
   const terrainOptions = {
     isNight,
