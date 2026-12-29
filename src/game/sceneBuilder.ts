@@ -22,7 +22,7 @@ import {
   sampleTrackAwareTerrainHeight,
   type TerrainLodTier,
 } from './terrain';
-import { TrackDef } from './types';
+import type { TrackDef, TunnelSectionDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
 
@@ -599,6 +599,42 @@ function buildBiomeScenery(
 
   const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
   const hasRiverChannel = landscapeStyle === 'coastal-river-valley';
+  const tunnels: TunnelSectionDef[] = track.tunnels ?? [];
+  const maxTrackExtent = samples.reduce(
+    (max, sample) => Math.max(max, Math.abs(sample.x), Math.abs(sample.z)),
+    0,
+  );
+  const terrainSize = Math.max(580, Math.ceil((maxTrackExtent + 125) / 40) * 80);
+  const tunnelSampleCache: Array<{
+    sample: (typeof samples)[number];
+    tunnel: TunnelSectionDef;
+  }> = [];
+  for (const tunnel of tunnels) {
+    const sampleStep = isSoftwareGl ? 5.5 : 3.5;
+    for (let s = tunnel.startS; s <= tunnel.endS; s += sampleStep) {
+      tunnelSampleCache.push({ sample: sampleTrackAtS(track, s), tunnel });
+    }
+    tunnelSampleCache.push({ sample: sampleTrackAtS(track, tunnel.endS), tunnel });
+  }
+
+  const nearestTunnelSample = (x: number, z: number) => {
+    let nearest: (typeof tunnelSampleCache)[number] | null = null;
+    let nearestDistance = Infinity;
+    for (const entry of tunnelSampleCache) {
+      const dx = entry.sample.x - x;
+      const dz = entry.sample.z - z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = entry;
+      }
+    }
+    return nearest ? { ...nearest, distance: nearestDistance } : null;
+  };
+  const isTunnelVoid = (x: number, z: number): boolean => {
+    const nearest = nearestTunnelSample(x, z);
+    return Boolean(nearest && nearest.distance < nearest.tunnel.halfWidth + 3.4);
+  };
 
   // The river is a defining feature of Pista Naranja, not a generic prop
   // repeated across every coastal and night circuit.
@@ -606,19 +642,40 @@ function buildBiomeScenery(
     RIVER_CENTERLINE_POINTS.map((point) => new THREE.Vector3(point.x, 0, point.z)),
   );
   const riverPathSamples = hasRiverChannel ? riverCurve.getSpacedPoints(128) : [];
+  const tunnelAwareTrackSamples = tunnels.length > 0
+    ? samples.filter((sample) =>
+        !tunnels.some((tunnel) => sample.s >= tunnel.startS && sample.s <= tunnel.endS),
+      )
+    : samples;
   const terrainOptions = {
     isNight,
     landscapeStyle,
-    trackSamples: samples,
+    trackSamples: tunnelAwareTrackSamples,
     trackHalfWidth: track.halfWidth,
+    mapSize: terrainSize,
   };
   const baseTerrainHeightAt = (x: number, z: number): number =>
     sampleTrackAwareTerrainHeight(x, z, terrainOptions);
   const terrainHeightAt = (x: number, z: number): number => {
     const baseHeight = sampleTrackAwareTerrainHeight(x, z, terrainOptions);
-    if (!hasRiverChannel) return baseHeight;
-    const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
-    return getRiverChannelTerrainHeight(baseHeight, x, riverDistance, isNight, z);
+    let height = baseHeight;
+    const nearest = nearestTunnelSample(x, z);
+    if (nearest) {
+      const hillBlend =
+        1 - smoothstepRange(
+          nearest.tunnel.halfWidth + 2,
+          nearest.tunnel.mountainRadius,
+          nearest.distance,
+        );
+      const mountainCrest =
+        nearest.sample.y + nearest.tunnel.height + 8.5;
+      height += Math.max(0, mountainCrest - height) * hillBlend;
+    }
+    if (hasRiverChannel) {
+      const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
+      height = getRiverChannelTerrainHeight(height, x, riverDistance, isNight, z);
+    }
+    return height;
   };
 
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
@@ -652,7 +709,6 @@ function buildBiomeScenery(
   // geometry variants; the nearest camera chooses which one is rendered.
   // During local split-screen both cameras contribute to the nearest distance.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const terrainSize = 580;
   const sectorCount = 4;
   const sectorSize = terrainSize / sectorCount;
   const sectorHalf = sectorSize * 0.5;
@@ -776,6 +832,9 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
 
     for (let zIndex = 0; zIndex < segments; zIndex++) {
       for (let xIndex = 0; xIndex < segments; xIndex++) {
+        const cellX = centerX + (-sectorHalf + ((xIndex + 0.5) / segments) * sectorSize);
+        const cellZ = centerZ + (-sectorHalf + ((zIndex + 0.5) / segments) * sectorSize);
+        if (isTunnelVoid(cellX, cellZ)) continue;
         const a = zIndex * rowSize + xIndex;
         const b = (zIndex + 1) * rowSize + xIndex;
         const c = b + 1;
@@ -895,6 +954,123 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
       }
 
       terrainSectors.push({ minX, maxX, minZ, maxZ, hasRiverChannel: sectorHasRiverChannel, currentTier: initialTier, meshes });
+    }
+  }
+  // The terrain surface is opened above each tunnel route. A separate
+  // one-sided mountain cap closes that opening from above, while the arched
+  // interior shell remains visible from the racing line below the cap.
+  if (tunnels.length > 0) {
+    const capPositions: number[] = [];
+    const capUvs: number[] = [];
+    const capIndices: number[] = [];
+    const capBlends: number[] = [];
+    const capRows: Array<{ sample: (typeof samples)[number]; tunnel: TunnelSectionDef }> = [];
+    for (const tunnel of tunnels) {
+      const count = Math.max(12, Math.ceil((tunnel.endS - tunnel.startS) / (isSoftwareGl ? 5 : 3.5)));
+      for (let i = 0; i <= count; i++) {
+        const s = tunnel.startS + ((tunnel.endS - tunnel.startS) * i) / count;
+        capRows.push({ sample: sampleTrackAtS(track, s), tunnel });
+      }
+    }
+    const capColumns = 8;
+    const capRowSize = capColumns + 1;
+    capRows.forEach(({ sample, tunnel }) => {
+      const roofHalfWidth = tunnel.halfWidth + 3.4;
+      const roofHeight = sample.y + tunnel.height + 8.5;
+      for (let column = 0; column <= capColumns; column++) {
+        const lateral = -roofHalfWidth + (column / capColumns) * roofHalfWidth * 2;
+        const x = sample.x + sample.rx * lateral;
+        const z = sample.z + sample.rz * lateral;
+        capPositions.push(x, roofHeight, z);
+        capUvs.push((x + terrainSize * 0.5) / terrainSize, (terrainSize * 0.5 - z) / terrainSize);
+        capBlends.push(0.18, 0);
+      }
+    });
+    for (let row = 0; row < capRows.length - 1; row++) {
+      for (let column = 0; column < capColumns; column++) {
+        const a = row * capRowSize + column;
+        const b = (row + 1) * capRowSize + column;
+        const cc = b + 1;
+        const d = a + 1;
+        // Reversed winding keeps the mountain cap visible from above only.
+        capIndices.push(a, cc, b, a, d, cc);
+      }
+    }
+    const capGeo = new THREE.BufferGeometry();
+    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPositions, 3));
+    capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(capUvs, 2));
+    capGeo.setAttribute('uv2', new THREE.Float32BufferAttribute(capUvs, 2));
+    capGeo.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(capBlends, 2));
+    capGeo.setIndex(capIndices);
+    capGeo.computeVertexNormals();
+    const capMesh = new THREE.Mesh(capGeo, terrainMat);
+    capMesh.receiveShadow = true;
+    capMesh.castShadow = !isSoftwareGl;
+    group.add(capMesh);
+    disposables.push(capGeo);
+
+    const tunnelInteriorMat = new THREE.MeshStandardMaterial({
+      color: track.biome === 'volcanic_dusk' ? '#4a3034' :
+        track.biome === 'alpine_snow' ? '#596d7b' : '#263344',
+      emissive: track.biome === 'volcanic_dusk' ? '#3a1714' : '#0a1726',
+      emissiveIntensity: 0.26,
+      roughness: 0.92,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    const tunnelRibMat = new THREE.MeshBasicMaterial({ color: track.accentHex });
+    disposables.push(tunnelInteriorMat, tunnelRibMat);
+
+    for (const tunnel of tunnels) {
+      const longitudinalSegments = Math.max(14, Math.ceil((tunnel.endS - tunnel.startS) / 3.2));
+      const angularSegments = 20;
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let row = 0; row <= longitudinalSegments; row++) {
+        const s = tunnel.startS + ((tunnel.endS - tunnel.startS) * row) / longitudinalSegments;
+        const sample = sampleTrackAtS(track, s);
+        for (let column = 0; column <= angularSegments; column++) {
+          const angle = (column / angularSegments) * Math.PI;
+          const lateral = Math.cos(angle) * (tunnel.halfWidth + 0.25);
+          const height = Math.sin(angle) * tunnel.height;
+          positions.push(
+            sample.x + sample.rx * lateral,
+            sample.y + height,
+            sample.z + sample.rz * lateral,
+          );
+        }
+      }
+      const rowSize = angularSegments + 1;
+      for (let row = 0; row < longitudinalSegments; row++) {
+        for (let column = 0; column < angularSegments; column++) {
+          const a = row * rowSize + column;
+          const b = (row + 1) * rowSize + column;
+          const cc = b + 1;
+          const d = a + 1;
+          indices.push(a, b, cc, a, cc, d);
+        }
+      }
+      const tunnelGeo = new THREE.BufferGeometry();
+      tunnelGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      tunnelGeo.setIndex(indices);
+      tunnelGeo.computeVertexNormals();
+      const tunnelMesh = new THREE.Mesh(tunnelGeo, tunnelInteriorMat);
+      tunnelMesh.receiveShadow = true;
+      tunnelMesh.castShadow = !isSoftwareGl;
+      group.add(tunnelMesh);
+      disposables.push(tunnelGeo);
+
+      // A subtle neon ceiling strip helps the player read tunnel depth.
+      const lampGeo = new THREE.BoxGeometry(0.34, 0.16, tunnel.halfWidth * 1.45);
+      const lampMat = new THREE.MeshBasicMaterial({ color: track.accentHex });
+      disposables.push(lampGeo, lampMat);
+      for (let s = tunnel.startS + 8; s < tunnel.endS; s += 12) {
+        const sample = sampleTrackAtS(track, s);
+        const lamp = new THREE.Mesh(lampGeo, lampMat);
+        lamp.position.set(sample.x, sample.y + tunnel.height - 0.45, sample.z);
+        lamp.rotation.y = Math.atan2(sample.tx, sample.tz);
+        group.add(lamp);
+      }
     }
   }
   disposables.push(terrainMat);
