@@ -211,7 +211,7 @@ export function generateRandomTrackBlueprint(
       ? [0.24, 0.66]
       : routeStyle === 'hybrid'
         ? [0.34]
-        : routeStyle === 'mountain' && rand() > 0.45
+        : routeStyle === 'mountain'
           ? [0.52]
           : [];
   const jumpFractions =
