@@ -334,7 +334,7 @@ function buildKartRig(
   [-1, 1].forEach((side) => {
     const sideRoundel = new THREE.Mesh(numGeo, numMat);
     sideRoundel.position.set(side * 0.96, baseY + 0.38, -0.17);
-    sideRoundel.rotation.y = side * Math.PI * 0.5;
+    sideRoundel.rotation.z = -side * Math.PI * 0.5;
     sideRoundel.scale.setScalar(0.64);
     bodyGroup.add(sideRoundel);
   });
@@ -526,6 +526,14 @@ function buildKartRig(
     bodyGroup.add(cageBar);
 
     const lightPodGeo = track(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 10));
+    lightPodGeo.rotateX(Math.PI / 2);
+    [-0.22, 0.22].forEach((lx) => {
+      const pod = new THREE.Mesh(lightPodGeo, carbonMat);
+      pod.position.set(lx, 1.82, -0.12);
+      const glow = new THREE.Mesh(track(new THREE.SphereGeometry(0.075, 8, 8)), headlightMat);
+      glow.position.set(lx, 1.82, -0.04);
+      bodyGroup.add(pod, glow);
+    });
   } else if (preset.bodyStyle === 'formula') {
     const haloRingGeo = track(new THREE.TorusGeometry(0.34, 0.035, 8, 24, Math.PI));
     const haloRing = new THREE.Mesh(haloRingGeo, chromeMat);
@@ -537,15 +545,6 @@ function buildKartRig(
     haloPost.position.set(0, baseY + 0.82, 0.5);
     haloPost.rotation.x = -0.2;
     bodyGroup.add(haloPost);
-
-    lightPodGeo.rotateX(Math.PI / 2);
-    [-0.22, 0.22].forEach((lx) => {
-      const pod = new THREE.Mesh(lightPodGeo, carbonMat);
-      pod.position.set(lx, 1.82, -0.12);
-      const glow = new THREE.Mesh(track(new THREE.SphereGeometry(0.075, 8, 8)), headlightMat);
-      glow.position.set(lx, 1.82, -0.04);
-      bodyGroup.add(pod, glow);
-    });
   }
 
   // Side mirrors: aero pod on a short stalk + dark reflective glass
