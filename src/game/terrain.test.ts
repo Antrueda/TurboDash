@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chooseTerrainLodTier,
+  constrainTerrainBelowTrack,
   getTerrainLodSegments,
   getTerrainProtectedRadius,
   getTerrainSurfaceBlend,
@@ -94,16 +95,64 @@ test('software-compatible terrain uses reduced geometry for every tier', () => {
 });
 
 
-test('track-aware terrain rises close to the road while preserving clearance', () => {
+test('terrain is cut below the underside of a banked road deck', () => {
+  const trackHalfWidth = 8.5;
+  const roadY = 8;
+  const roadRightY = 0.2;
+  const deckBottom = roadY - Math.abs(roadRightY) * trackHalfWidth - 0.68;
+  const clearance = 0.75;
+
+  const height = constrainTerrainBelowTrack(
+    12,
+    0,
+    roadY,
+    roadRightY,
+    trackHalfWidth,
+    clearance,
+    18,
+  );
+
+  assert.ok(height <= deckBottom - clearance + 1e-6);
+});
+
+test('terrain clearance fades outside the track shoulder without a hard trench edge', () => {
+  const center = constrainTerrainBelowTrack(12, 0, 8, 0, 8.5, 0.8, 18);
+  const shoulder = constrainTerrainBelowTrack(12, 10.75, 8, 0, 8.5, 0.8, 18);
+  const outside = constrainTerrainBelowTrack(12, 40, 8, 0, 8.5, 0.8, 18);
+
+  assert.ok(center < shoulder);
+  assert.ok(shoulder < 12);
+  assert.equal(outside, 12);
+});
+
+test('elevated bridge keeps the natural terrain below it instead of lifting the ground', () => {
+  const naturalGround = 3.2;
+  const bridgeGround = constrainTerrainBelowTrack(
+    naturalGround,
+    0,
+    24,
+    0.08,
+    8.5,
+    0.8,
+    18,
+  );
+
+  assert.equal(bridgeGround, naturalGround);
+});
+
+test('track-aware terrain respects deck clearance on the sampled road centreline', () => {
+  const trackHalfWidth = 8.5;
+  const roadY = 8;
+  const roadRightY = 0.2;
+  const deckBottom = roadY - Math.abs(roadRightY) * trackHalfWidth - 0.68;
   const height = sampleTrackAwareTerrainHeight(0, 0, {
     isNight: false,
     landscapeStyle: 'green-meadow',
-    trackSamples: [{ x: 0, y: 8, z: 0 }],
-    trackHalfWidth: 8.5,
+    trackSamples: [{ x: 0, y: roadY, z: 0, ry: roadRightY }],
+    trackHalfWidth,
   });
 
-  assert.ok(Math.abs(height - 6.1) < 0.001);
-  assert.ok(height < 8 - 1.8, 'Terrain must remain below the road surface');
+  assert.ok(height <= deckBottom - 0.7 + 1e-6);
 });
 
 test('landscape profiles produce visibly different terrain elevations', () => {
