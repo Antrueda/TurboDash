@@ -142,7 +142,9 @@ test('Off-road tire trails use surface colors and suppress most asphalt sparks',
   assert.equal(water.smokeColor, '#7dd3fc');
   assert.equal(water.isWetSpray, true);
   assert.ok(sand.sparkIntensity < asphalt.sparkIntensity);
-  assert.ok(grass.sparkIntensity < sand.sparkIntensity);
+  assert.ok(grass.sparkIntensity < asphalt.sparkIntensity);
+  assert.equal(sand.sparkIntensity, 0, 'Loose sand should suppress road sparks');
+  assert.equal(grass.sparkIntensity, 0, 'Grass should suppress road sparks');
   assert.equal(water.sparkIntensity, 0);
 });
 
