@@ -86,6 +86,55 @@ export function getCoastalSeaFade(worldX: number, worldZ: number): number {
   return smoothstep(shorelineX - 20, shorelineX, worldX);
 }
 
+/**
+ * Builds a sand strip on the land side of the same curved coastline used by
+ * the sea. The callback lets the beach follow the procedural terrain instead
+ * of hovering as a flat rectangle above it.
+ */
+export function buildCoastalBeachGeometry(
+  sampleTerrainHeight: (x: number, z: number) => number,
+  width = 40,
+  segmentsAcross = 8,
+  segmentsAlong = 96,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const rows = segmentsAlong + 1;
+  const columns = segmentsAcross + 1;
+
+  for (let row = 0; row < rows; row++) {
+    const z = -290 + (row / segmentsAlong) * 580;
+    const shorelineX = getCoastalShorelineX(z);
+    for (let column = 0; column < columns; column++) {
+      const across = column / segmentsAcross;
+      const x = shorelineX - width + across * width;
+      const y = sampleTerrainHeight(x, z) + 0.035;
+      positions.push(x, y, z);
+      uvs.push(across, row / segmentsAlong);
+    }
+  }
+
+  for (let row = 0; row < segmentsAlong; row++) {
+    for (let column = 0; column < segmentsAcross; column++) {
+      const a = row * columns + column;
+      const b = a + 1;
+      const d = (row + 1) * columns + column;
+      const c = d + 1;
+      // Winding keeps the visible top face oriented upward.
+      indices.push(a, c, b, a, d, c);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /** A tessellated ocean sheet with a meandering shoreline instead of a rectangle. */
 export function buildCoastalSeaGeometry(
   segmentsX = 64,
