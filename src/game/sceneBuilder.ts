@@ -4,6 +4,8 @@ import { applyShallowWaterCaustics, type WaterCausticsController } from './water
 import {
   buildRiverBedGeometry,
   buildRiverSurfaceGeometry,
+  buildCoastalSeaGeometry,
+  getCoastalShorelineX,
   getDistanceToRiverPath,
   getRiverChannelTerrainHeight,
   RIVER_CENTERLINE_POINTS,
@@ -564,6 +566,11 @@ function buildDayCoastalSky(group: THREE.Group, disposables: Array<{ dispose: ()
   return { skyDomeMat: domeMat, sunMat };
 }
 
+function smoothstepRange(edge0: number, edge1: number, value: number): number {
+  const t = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 function buildBiomeScenery(
   track: TrackDef,
   group: THREE.Group,
@@ -610,7 +617,7 @@ function buildBiomeScenery(
     const baseHeight = sampleTrackAwareTerrainHeight(x, z, terrainOptions);
     if (!hasRiverChannel) return baseHeight;
     const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
-    return getRiverChannelTerrainHeight(baseHeight, x, riverDistance, isNight);
+    return getRiverChannelTerrainHeight(baseHeight, x, riverDistance, isNight, z);
   };
 
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
@@ -842,8 +849,14 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
           ? getDistanceToRiverPath(worldX, worldZ, riverPathSamples)
           : Infinity;
         const blend = getTerrainSurfaceBlend(slope, riverDistance, hasRiverChannel);
+        const shoreDistance = worldX - getCoastalShorelineX(worldZ);
+        const beachBand =
+          !isNight && track.biome === 'coastal_day'
+            ? smoothstepRange(-42, -28, shoreDistance) *
+              (1 - smoothstepRange(-14, -2, shoreDistance))
+            : 0;
         terrainBlends[vertexIndex * 2] = blend.rock;
-        terrainBlends[vertexIndex * 2 + 1] = blend.dampBank;
+        terrainBlends[vertexIndex * 2 + 1] = Math.max(blend.dampBank, beachBand);
       }
     }
     normalValues.needsUpdate = true;
@@ -987,7 +1000,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   if (!isNight) {
     const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
     const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
-    const seaGeo = new THREE.PlaneGeometry(250, 580);
+    const seaGeo = buildCoastalSeaGeometry(isTouchDevice ? 40 : 72, isTouchDevice ? 60 : 96);
     if (!isSoftwareGl) {
       // Water's built-in mirror camera recalculates the planar reflection
       // before each view render, so P1 and P2 receive their own reflection.
