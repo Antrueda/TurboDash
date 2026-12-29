@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
+import { getTerrainProtectedRadius, samplePerimeterTerrainHeight } from './terrain';
 import { TrackDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
@@ -590,25 +591,22 @@ function buildBiomeScenery(
     sunMat = daySky.sunMat;
   }
 
-  // 1. Sculpted Perimeter Terrain (flat inside playable track zone, rolling hills along outer horizon)
+  // 1. Procedural 3D perimeter terrain. The road remains a separate mesh;
+  // only the landscape outside a track-aware safety corridor is elevated.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const floorGeo = new THREE.PlaneGeometry(580, 580, 44, 44);
+  const terrainSegments = isSoftwareGl ? 64 : 128;
+  const floorGeo = new THREE.PlaneGeometry(580, 580, terrainSegments, terrainSegments);
   floorGeo.rotateX(-Math.PI / 2);
 
+  const protectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
   const posAttr = floorGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);
     const vz = posAttr.getZ(i);
-    const dist = Math.hypot(vx, vz);
-    // Keep eastern coastal sea flat in day mode so water covers cleanly
-    const inSea = !isNight && vx > 102;
-    if (dist > 135 && !inSea) {
-      const t = Math.min(1, (dist - 135) / 130);
-      const ridge =
-        (Math.sin(vx * 0.045) * Math.cos(vz * 0.045) * 0.5 + 0.5) * 24 +
-        Math.sin(vx * 0.02 + vz * 0.03) * 6;
-      posAttr.setY(i, t * t * Math.max(2, ridge));
-    }
+    posAttr.setY(i, samplePerimeterTerrainHeight(vx, vz, {
+      isNight,
+      protectedRadius,
+    }));
   }
   floorGeo.computeVertexNormals();
 
