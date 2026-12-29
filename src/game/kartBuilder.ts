@@ -1289,7 +1289,11 @@ function buildKartRig(
 
     model.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
+      // The GLB wheel-detail mesh uses a separate node name so the hero spoke
+      // follows the player's accent color, while body Paint keeps the main livery.
+      const isWheelAccent = object.name.startsWith('Wheel_') && object.name.endsWith('_Paint');
       const applyMaterial = (source: THREE.Material): THREE.Material => {
+        if (isWheelAccent && source.name === 'Paint') return accentMat;
         const replacement = materialByName[source.name];
         return replacement ?? source;
       };
