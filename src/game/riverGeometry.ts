@@ -94,7 +94,7 @@ function addQuadIndices(indices: number[], row: number, column: number, columns:
   const b = a + columns;
   const c = b + 1;
   const d = a + 1;
-  indices.push(a, b, c, a, c, d);
+  indices.push(a, c, b, a, d, c);
 }
 
 /**
