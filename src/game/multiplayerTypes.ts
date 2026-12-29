@@ -131,6 +131,11 @@ export type ClientWsMessage =
       preset: KartPreset;
     }
   | {
+      type: 'room:resume';
+      code: string;
+      resumeToken: string;
+    }
+  | {
       type: 'room:update_settings';
       trackId?: string;
       customBlueprint?: CustomTrackBlueprint | null;
@@ -163,6 +168,7 @@ export type ServerWsMessage =
       room: OnlineRoomStatePayload;
       yourClientId: string;
       yourSlot: number;
+      resumeToken: string;
     }
   | { type: 'room:state'; room: OnlineRoomStatePayload }
   | { type: 'room:left' }
