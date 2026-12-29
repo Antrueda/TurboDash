@@ -126,6 +126,7 @@ class OnlineRaceClient {
             if (this.pendingResume) {
               this.pendingResume = false;
               this.saveResumeSession(null);
+              this.callbacks.onLeft?.();
             }
             this.callbacks.onError?.(msg.message);
             break;
