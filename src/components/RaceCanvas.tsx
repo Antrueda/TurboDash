@@ -1600,6 +1600,15 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       }
 
+      if (bloomPass) {
+        // Subtle speed-reactive glow: stronger during boosts, restrained at low speed.
+        // Keep the effect bounded so split-screen and mobile GPUs stay predictable.
+        const speedGlow = Math.min(1, Math.abs(playerKart.speed) / 45) * 0.1;
+        const boostGlow = playerKart.boostTimer > 0 ? 0.18 : 0;
+        const targetBloom = Math.min(0.56, 0.28 + speedGlow + boostGlow);
+        bloomPass.strength = THREE.MathUtils.damp(bloomPass.strength, targetBloom, 5, dt);
+      }
+
       if (composer) {
         composer.render(dt);
       } else if (shouldSplit) {
