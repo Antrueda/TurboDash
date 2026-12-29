@@ -846,6 +846,22 @@ function buildBiomeScenery(
       coastalWater.rotation.x = -Math.PI / 2;
       coastalWater.position.set(225, 0.085, 0);
       coastalWater.receiveShadow = true;
+
+      // Water performs an internal render for every active camera. Preserve
+      // the caller viewport/scissor around that pass so split-screen cameras
+      // do not overwrite each other's composer viewport or reflection target.
+      const renderWaterReflection = coastalWater.onBeforeRender.bind(coastalWater);
+      coastalWater.onBeforeRender = (renderer, renderScene, renderCamera, geometry, material, renderGroup) => {
+        const viewport = renderer.getViewport(new THREE.Vector4());
+        const scissor = renderer.getScissor(new THREE.Vector4());
+        const scissorTest = renderer.getScissorTest();
+        renderer.setScissorTest(false);
+        renderWaterReflection(renderer, renderScene, renderCamera, geometry, material, renderGroup);
+        renderer.setViewport(viewport);
+        renderer.setScissor(scissor);
+        renderer.setScissorTest(scissorTest);
+      };
+
       const waterShader = coastalWater.material as THREE.ShaderMaterial;
       if (waterShader.uniforms.size) waterShader.uniforms.size.value = 0.9;
       group.add(coastalWater);
