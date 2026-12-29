@@ -324,6 +324,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setSteerLeft(false)}
               onPointerCancel={() => setSteerLeft(false)}
+                onLostPointerCapture={() => setSteerLeft(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-sky-600 border-2 border-sky-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -338,6 +339,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setSteerRight(false)}
               onPointerCancel={() => setSteerRight(false)}
+                onLostPointerCapture={() => setSteerRight(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-sky-600 border-2 border-sky-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowRight className="w-5 h-5" />
@@ -470,6 +472,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setP2SteerLeft(false)}
               onPointerCancel={() => setP2SteerLeft(false)}
+                onLostPointerCapture={() => setP2SteerLeft(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-amber-600 border-2 border-amber-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -484,6 +487,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               onPointerUp={() => setP2SteerRight(false)}
               onPointerCancel={() => setP2SteerRight(false)}
+                onLostPointerCapture={() => setP2SteerRight(false)}
               className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-slate-950/85 active:bg-amber-600 border-2 border-amber-400/70 text-white flex flex-col items-center justify-center shadow-lg touch-none"
             >
               <ArrowRight className="w-5 h-5" />
@@ -725,6 +729,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 }}
                 onPointerUp={() => setSteerLeft(false)}
                 onPointerCancel={() => setSteerLeft(false)}
+                onLostPointerCapture={() => setSteerLeft(false)}
                 className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl bg-slate-950/80 active:bg-sky-600 border-2 border-slate-500/80 text-white flex flex-col items-center justify-center shadow-xl touch-none"
               >
                 <ArrowLeft className="w-7 h-7 sm:w-9 sm:h-9" />
@@ -740,6 +745,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 }}
                 onPointerUp={() => setSteerRight(false)}
                 onPointerCancel={() => setSteerRight(false)}
+                onLostPointerCapture={() => setSteerRight(false)}
                 className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl bg-slate-950/80 active:bg-sky-600 border-2 border-slate-500/80 text-white flex flex-col items-center justify-center shadow-xl touch-none"
               >
                 <ArrowRight className="w-7 h-7 sm:w-9 sm:h-9" />
@@ -865,6 +871,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               onPointerMove={handleSwipeMove}
               onPointerUp={handleSwipeUp}
               onPointerCancel={handleSwipeUp}
+              onLostPointerCapture={handleSwipeUp}
               role="slider"
               aria-label="Desliza izquierda o derecha para conducir"
               aria-valuemin={-100}
