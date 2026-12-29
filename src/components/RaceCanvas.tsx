@@ -427,6 +427,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let particleCursor = 0;
     const boostTrailCooldowns = new Map<string, number>();
     const itemVisualStates = new Map<string, { item: ItemType; charges: number }>();
+    const activeItemVisuals = new Map<string, ItemType>();
     let itemVisualsPrimed = false;
 
     function spawnParticle(
@@ -655,17 +656,20 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       for (const kart of raceState.karts) {
         const previous = itemVisualStates.get(kart.id);
         if (previous) {
-          if (previous.item === 'none' && kart.item !== 'none') {
-            spawnItemBurst(kart, kart.item, 'pickup');
-          } else if (
-            previous.item !== 'none' &&
-            (kart.itemCharges < previous.charges || kart.item === 'none')
-          ) {
+          const itemChanged = previous.item !== kart.item;
+          const chargeConsumed =
+            previous.item !== 'none' && kart.itemCharges < previous.charges;
+
+          if (previous.item !== 'none' && (itemChanged || chargeConsumed)) {
             spawnItemBurst(kart, previous.item, 'use');
-          } else if (previous.item !== 'none' && kart.item !== 'none' && previous.item !== kart.item) {
-            spawnItemBurst(kart, previous.item, 'use');
+            activeItemVisuals.set(kart.id, previous.item);
+          }
+          if (kart.item !== 'none' && itemChanged) {
             spawnItemBurst(kart, kart.item, 'pickup');
           }
+        }
+        if (kart.boostTimer <= 0 && kart.starTimer <= 0) {
+          activeItemVisuals.delete(kart.id);
         }
         itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
       }
@@ -1192,6 +1196,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       if (needRebuildKarts) {
         raceState = createStateForMode();
         itemVisualStates.clear();
+        activeItemVisuals.clear();
         itemVisualsPrimed = false;
       }
 
@@ -1358,6 +1363,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rebuildTrackScene(activeTrack);
         raceState = createStateForMode();
         itemVisualStates.clear();
+        activeItemVisuals.clear();
         itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
@@ -1394,6 +1400,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         lastRunId = runIdRef.current;
         raceState = createStateForMode();
         itemVisualStates.clear();
+        activeItemVisuals.clear();
         itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
@@ -1417,14 +1424,6 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.stopEngine();
         }
         lastPhase = currentPhase;
-      }
-
-      if (currentPhase === 'playing' && !itemVisualsPrimed) {
-        itemVisualStates.clear();
-        for (const kart of raceState.karts) {
-          itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
-        }
-        itemVisualsPrimed = true;
       }
 
       if (trackScene) {
@@ -1993,14 +1992,21 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         rig.shifterKnobMat.emissiveIntensity =
           kart.gearShiftTimer > 0 ? 1.45 : kart.boostTimer > 0 ? 0.85 : 0.25;
 
+        const activeItemVisual = activeItemVisuals.get(kart.id);
+        const boostColor =
+          kart.starTimer > 0 || activeItemVisual === 'star'
+            ? '#facc15'
+            : activeItemVisual === 'triple_boost'
+              ? '#fb923c'
+              : '#38bdf8';
         rig.dashGlowMat.color.set(
           kart.hitSlowTimer > 0 || kart.wallScrapeTimer > 0
             ? '#fb7185'
             : kart.boostTimer > 0
-            ? '#38bdf8'
-            : kart.driftDir !== 0
-            ? '#f97316'
-            : '#22c55e',
+              ? boostColor
+              : kart.driftDir !== 0
+                ? '#f97316'
+                : '#22c55e',
         );
 
         const isBraking =
@@ -2017,12 +2023,25 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
 
         const boosting = kart.boostTimer > 0;
+        const starActive = kart.starTimer > 0;
+        const tripleBoostActive = boosting && activeItemVisual === 'triple_boost';
+        const flameColor = starActive
+          ? '#fde047'
+          : tripleBoostActive
+            ? '#fb923c'
+            : '#38bdf8';
+        const flameMaterial = rig.flameLeft.material;
+        if (flameMaterial instanceof THREE.MeshBasicMaterial) {
+          flameMaterial.color.set(flameColor);
+          flameMaterial.opacity = starActive ? 1 : tripleBoostActive ? 0.96 : 0.9;
+        }
         rig.flameLeft.visible = boosting;
         rig.flameRight.visible = boosting;
         if (boosting) {
-          const flicker = 0.85 + Math.sin(animClock * 40) * 0.25;
-          rig.flameLeft.scale.set(1, flicker, 1);
-          rig.flameRight.scale.set(1, flicker, 1);
+          const flicker = 0.88 + Math.sin(animClock * (starActive ? 32 : 40)) * 0.24;
+          const flameLength = tripleBoostActive ? 1.2 : starActive ? 1.14 : 1;
+          rig.flameLeft.scale.set(1, flicker, flameLength);
+          rig.flameRight.scale.set(1, flicker, flameLength);
           if (spawnParticles && Math.random() < 0.6) {
             spawnParticle(
               kart.worldX - sample.tx * 1.4,
@@ -2138,12 +2157,36 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           }
         }
 
-        rig.starHalo.visible = kart.starTimer > 0;
-        if (kart.starTimer > 0) {
+        rig.starHalo.visible = starActive || tripleBoostActive;
+        const auraMaterial = rig.starHalo.material;
+        if (starActive) {
           rig.starHalo.rotation.z = animClock * 4;
+          const pulse = 1.02 + Math.sin(animClock * 10) * 0.08;
+          rig.starHalo.scale.setScalar(pulse);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.setHSL((animClock * 0.32) % 1, 0.95, 0.62);
+            auraMaterial.opacity = 0.86;
+          }
           rig.paintMat.emissive.setHSL((animClock * 1.8) % 1, 0.9, 0.35);
+          rig.paintMat.emissiveIntensity = 0.72;
+        } else if (tripleBoostActive) {
+          rig.starHalo.rotation.z = -animClock * 2.8;
+          const pulse = 1.0 + Math.sin(animClock * 18) * 0.1;
+          rig.starHalo.scale.setScalar(pulse);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.set('#fb923c');
+            auraMaterial.opacity = 0.76;
+          }
+          rig.paintMat.emissive.set('#c2410c');
+          rig.paintMat.emissiveIntensity = 0.5;
         } else {
+          rig.starHalo.scale.setScalar(1);
+          if (auraMaterial instanceof THREE.MeshBasicMaterial) {
+            auraMaterial.color.set('#fde047');
+            auraMaterial.opacity = 0.88;
+          }
           rig.paintMat.emissive.setHex(0x000000);
+          rig.paintMat.emissiveIntensity = 0;
         }
       });
     }
