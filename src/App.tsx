@@ -135,6 +135,7 @@ const INITIAL_HUD: HudSnapshot = {
   weatherMode: 'dynamic',
   weather: 'sunny',
   gripFactor: 1,
+  surfaceType: 'track',
   standings: [],
   minimapKarts: [],
 };
