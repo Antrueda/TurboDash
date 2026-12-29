@@ -56,6 +56,7 @@ interface RaceCanvasProps {
   player2PresetIndex: number;
   raceRunId: number;
   accessibility: AccessibilitySettings;
+  freeCameraMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
   input2Ref: React.MutableRefObject<InputState>;
   onlineRoomRef: React.MutableRefObject<OnlineRoomStatePayload | null>;
@@ -262,6 +263,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   player2PresetIndex,
   raceRunId,
   accessibility,
+  freeCameraMode,
   inputRef,
   input2Ref,
   onlineRoomRef,
@@ -284,6 +286,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   const preset2IdxRef = useRef(player2PresetIndex);
   const runIdRef = useRef(raceRunId);
   const accessRef = useRef(accessibility);
+  const freeCameraModeRef = useRef(freeCameraMode);
   const onlineSlotRef = useRef(onlineSlot);
   const onSendOnlineInputRef = useRef(onSendOnlineInput);
   const onHudRef = useRef(onHudUpdate);
@@ -301,6 +304,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   preset2IdxRef.current = player2PresetIndex;
   runIdRef.current = raceRunId;
   accessRef.current = accessibility;
+  freeCameraModeRef.current = freeCameraMode;
   onlineSlotRef.current = onlineSlot;
   onSendOnlineInputRef.current = onSendOnlineInput;
   onHudRef.current = onHudUpdate;
@@ -344,6 +348,16 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
     const camera2 = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
+    const freeCameraPosition = new THREE.Vector3();
+    const freeCameraForward = new THREE.Vector3();
+    const freeCameraRight = new THREE.Vector3();
+    const freeCameraKeys = new Set<string>();
+    let freeCameraWasActive = false;
+    let freeCameraYaw = 0;
+    let freeCameraPitch = 0;
+    let freeCameraDragging = false;
+    let freeCameraPointerX = 0;
+    let freeCameraPointerY = 0;
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const hemiLight = new THREE.HemisphereLight('#b8e6ff', '#cbd5e1', 0.85);
@@ -964,6 +978,64 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let lastTime = performance.now();
     let hudTimer = 0;
     let animClock = 0;
+
+    const freeCameraMovementCodes = new Set([
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+      'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
+    ]);
+    const onFreeCameraKeyDown = (event: KeyboardEvent) => {
+      if (!freeCameraModeRef.current || !freeCameraMovementCodes.has(event.code)) return;
+      event.preventDefault();
+      freeCameraKeys.add(event.code);
+    };
+    const onFreeCameraKeyUp = (event: KeyboardEvent) => {
+      freeCameraKeys.delete(event.code);
+    };
+    const onFreeCameraPointerDown = (event: PointerEvent) => {
+      if (!freeCameraModeRef.current || event.button !== 0) return;
+      freeCameraDragging = true;
+      freeCameraPointerX = event.clientX;
+      freeCameraPointerY = event.clientY;
+      renderer.domElement.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    };
+    const onFreeCameraPointerMove = (event: PointerEvent) => {
+      if (!freeCameraModeRef.current || !freeCameraDragging) return;
+      const dx = event.clientX - freeCameraPointerX;
+      const dy = event.clientY - freeCameraPointerY;
+      freeCameraPointerX = event.clientX;
+      freeCameraPointerY = event.clientY;
+      freeCameraYaw -= dx * 0.0032;
+      freeCameraPitch = THREE.MathUtils.clamp(freeCameraPitch - dy * 0.0032, -1.48, 1.48);
+      event.preventDefault();
+    };
+    const onFreeCameraPointerUp = (event: PointerEvent) => {
+      freeCameraDragging = false;
+      if (renderer.domElement.hasPointerCapture(event.pointerId)) {
+        renderer.domElement.releasePointerCapture(event.pointerId);
+      }
+    };
+    const onFreeCameraWheel = (event: WheelEvent) => {
+      if (!freeCameraModeRef.current) return;
+      const forward = Math.cos(freeCameraPitch);
+      freeCameraPosition.x += Math.sin(freeCameraYaw) * forward * Math.sign(event.deltaY) * 2.4;
+      freeCameraPosition.y += Math.sin(freeCameraPitch) * Math.sign(event.deltaY) * 2.4;
+      freeCameraPosition.z -= Math.cos(freeCameraYaw) * forward * Math.sign(event.deltaY) * 2.4;
+      event.preventDefault();
+    };
+    const onFreeCameraContextMenu = (event: MouseEvent) => {
+      if (freeCameraModeRef.current) event.preventDefault();
+    };
+    window.addEventListener('keydown', onFreeCameraKeyDown, { passive: false });
+    window.addEventListener('keyup', onFreeCameraKeyUp);
+    renderer.domElement.addEventListener('pointerdown', onFreeCameraPointerDown);
+    renderer.domElement.addEventListener('pointermove', onFreeCameraPointerMove);
+    renderer.domElement.addEventListener('pointerup', onFreeCameraPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onFreeCameraPointerUp);
+    renderer.domElement.addEventListener('wheel', onFreeCameraWheel, { passive: false });
+    renderer.domElement.addEventListener('contextmenu', onFreeCameraContextMenu);
+
 
     function buildHudSnapshot(): HudSnapshot {
       const player = getPrimaryKart();
@@ -1789,7 +1861,54 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         _camCurrentLook.lerp(_camTargetLook, damp);
         camera.position.copy(_camCurrentPos);
         camera.lookAt(_camCurrentLook);
+      } else if (currentPhase === 'playing' && freeCameraModeRef.current) {
+        if (!freeCameraWasActive) {
+          freeCameraPosition.copy(camera.position);
+          camera.getWorldDirection(freeCameraForward);
+          freeCameraYaw = Math.atan2(freeCameraForward.x, -freeCameraForward.z);
+          freeCameraPitch = Math.asin(THREE.MathUtils.clamp(freeCameraForward.y, -1, 1));
+          freeCameraKeys.clear();
+          freeCameraWasActive = true;
+        }
+
+        const delta = Math.min(dt, 0.05);
+        const fastMultiplier =
+          freeCameraKeys.has('ShiftLeft') || freeCameraKeys.has('ShiftRight') ? 3.5 : 1;
+        const moveStep = 34 * fastMultiplier * delta;
+        const forwardInput =
+          Number(freeCameraKeys.has('KeyW') || freeCameraKeys.has('ArrowUp')) -
+          Number(freeCameraKeys.has('KeyS') || freeCameraKeys.has('ArrowDown'));
+        const rightInput =
+          Number(freeCameraKeys.has('KeyD') || freeCameraKeys.has('ArrowRight')) -
+          Number(freeCameraKeys.has('KeyA') || freeCameraKeys.has('ArrowLeft'));
+        const verticalInput =
+          Number(freeCameraKeys.has('KeyE')) - Number(freeCameraKeys.has('KeyQ'));
+        const horizontalLength = Math.hypot(forwardInput, rightInput) || 1;
+        const moveScale = moveStep / Math.max(1, horizontalLength);
+
+        const cosPitch = Math.cos(freeCameraPitch);
+        freeCameraForward.set(
+          Math.sin(freeCameraYaw) * cosPitch,
+          Math.sin(freeCameraPitch),
+          -Math.cos(freeCameraYaw) * cosPitch,
+        );
+        freeCameraRight.set(Math.cos(freeCameraYaw), 0, Math.sin(freeCameraYaw));
+        freeCameraPosition.addScaledVector(freeCameraForward, forwardInput * moveScale);
+        freeCameraPosition.addScaledVector(freeCameraRight, rightInput * moveScale);
+        freeCameraPosition.y += verticalInput * moveStep;
+
+        camera.position.copy(freeCameraPosition);
+        camera.up.set(0, 1, 0);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(freeCameraPitch, freeCameraYaw, 0, 'YXZ');
       } else {
+        if (freeCameraWasActive) {
+          camera.getWorldDirection(freeCameraForward);
+          _camCurrentPos.copy(camera.position);
+          _camCurrentLook.copy(camera.position).addScaledVector(freeCameraForward, 12);
+          freeCameraKeys.clear();
+          freeCameraWasActive = false;
+        }
         updateFollowCamera(
           camera,
           _camCurrentPos,
