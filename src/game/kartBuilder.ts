@@ -1291,17 +1291,48 @@ function buildKartRig(
       Light: headlightMat,
       Tail: brakeMat,
     };
+    const materialByMeshName: Record<string, THREE.Material> = {
+      PaintBody: paintMat,
+      MainMonocoque: paintMat,
+      NoseCone: paintMat,
+      SidePodPaint: paintMat,
+      WingEndplate: paintMat,
+      AccentDetail: accentMat,
+      FrontWing: accentMat,
+      RearWingUpper: accentMat,
+      CarbonTrim: carbonMat,
+      FrontSplitter: carbonMat,
+      RearWingLower: carbonMat,
+      ChromeDetail: chromeMat,
+      HaloCrossbar: chromeMat,
+      Glass: shieldMat,
+      Canopy: shieldMat,
+      CockpitTub: dashMat,
+      Interior: dashMat,
+      Headlamp: headlightMat,
+      TailLamp: brakeMat,
+    };
 
     model.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      // The GLB wheel-detail mesh uses a separate node name so the hero spoke
-      // follows the player's accent color, while body Paint keeps the main livery.
-      const isWheelAccent = object.name.startsWith('Wheel_') && object.name.endsWith('_Paint');
-      const applyMaterial = (source: THREE.Material): THREE.Material => {
-        if (isWheelAccent && source.name === 'Paint') return accentMat;
-        const replacement = materialByName[source.name];
-        return replacement ?? source;
-      };
+      const meshName = object.name;
+      const wheelPart = meshName.match(/^Wheel_(?:FL|FR|RL|RR)_(Rubber|Rim|Brake|Paint)$/)?.[1];
+      const meshOverride = wheelPart === 'Rubber'
+        ? tireMat
+        : wheelPart === 'Rim'
+          ? barrelMat
+          : wheelPart === 'Brake'
+            ? brakeDiscMat
+            : wheelPart === 'Paint'
+              ? accentMat
+              : materialByMeshName[meshName];
+
+      // Prefer deterministic mesh-part mapping, then the exported GLB material
+      // name. This keeps custom paint/accent colors even when a DCC exporter
+      // renames or strips material names.
+      const applyMaterial = (source: THREE.Material): THREE.Material =>
+        meshOverride ?? materialByName[source.name] ?? source;
+
       object.material = Array.isArray(object.material)
         ? object.material.map(applyMaterial)
         : applyMaterial(object.material);
