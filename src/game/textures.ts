@@ -470,7 +470,7 @@ function createTrackSet(biome: TrackBiome, opts: Required<PbrTextureOptions>): P
   const normalMap: THREE.Texture = normalOverride
     ? loadOverride(normalOverride, false, anisotropy)
     : makeDataTexture(
-        heightFieldToNormal(size, buildTrackHeightField(biome, size), spec.normalStrength),
+        heightFieldToNormal(size, size, buildTrackHeightField(biome, size), spec.normalStrength),
         size,
         size,
         false,
@@ -482,7 +482,7 @@ function createTrackSet(biome: TrackBiome, opts: Required<PbrTextureOptions>): P
   const roughnessMap: THREE.Texture = roughnessOverride
     ? loadOverride(roughnessOverride, false, anisotropy)
     : makeDataTexture(
-        heightFieldToGray(size, buildTrackRoughnessField(biome, size), 0, 1),
+        heightFieldToGray(size, size, buildTrackRoughnessField(biome, size), 0, 1),
         size,
         size,
         false,
@@ -612,7 +612,7 @@ function createOrganicSet(
   const normalMap: THREE.Texture = normalOverride
     ? loadOverride(normalOverride, false, anisotropy)
     : makeDataTexture(
-        heightFieldToNormal(size, buildOrganicHeight(kind, biome, size), spec.normalStrength),
+        heightFieldToNormal(size, size, buildOrganicHeight(kind, biome, size), spec.normalStrength),
         size,
         size,
         false,
@@ -624,7 +624,7 @@ function createOrganicSet(
   const roughnessMap: THREE.Texture = roughnessOverride
     ? loadOverride(roughnessOverride, false, anisotropy)
     : makeDataTexture(
-        heightFieldToGray(size, buildOrganicRoughness(kind, biome, size), 0, 1),
+        heightFieldToGray(size, size, buildOrganicRoughness(kind, biome, size), 0, 1),
         size,
         size,
         false,
@@ -940,7 +940,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const carbonSet: PbrTextureSet = {
     map: makeDataTexture(carbon.albedo, size, size, true, anisotropy, carbonRepeat),
     normalMap: makeDataTexture(
-      heightFieldToNormal(size, carbon.height, 9),
+      heightFieldToNormal(size, size, carbon.height, 9),
       size,
       size,
       false,
@@ -948,7 +948,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
       carbonRepeat,
     ),
     roughnessMap: makeDataTexture(
-      heightFieldToGray(size, buildCarbonRoughness(size), 0, 1),
+      heightFieldToGray(size, size, buildCarbonRoughness(size), 0, 1),
       size,
       size,
       false,
@@ -963,7 +963,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const tread = buildTireTreadMaps(treadSize);
   const treadRepeat: [number, number] = [4, 1];
   const treadNormal = makeDataTexture(
-    heightFieldToNormal(treadSize, tread.height, 11),
+    heightFieldToNormal(treadSize, treadSize / 2, tread.height, 11),
     treadSize,
     treadSize / 2,
     false,
@@ -971,7 +971,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
     treadRepeat,
   );
   const treadRoughness = makeDataTexture(
-    heightFieldToGray(treadSize, tread.roughness, 0, 1),
+    heightFieldToGray(treadSize, treadSize / 2, tread.roughness, 0, 1),
     treadSize,
     treadSize / 2,
     false,
@@ -982,7 +982,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const flakeSize = opts.lowQuality ? 64 : 128;
   const flakeRepeat: [number, number] = [10, 10];
   const paintFlakeNormal = makeDataTexture(
-    heightFieldToNormal(flakeSize, buildFlakeField(flakeSize), 1.4),
+    heightFieldToNormal(flakeSize, flakeSize, buildFlakeField(flakeSize), 1.4),
     flakeSize,
     flakeSize,
     false,
@@ -994,7 +994,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
   const fabricRepeat: [number, number] = [6, 6];
   const suitFabric = {
     normalMap: makeDataTexture(
-      heightFieldToNormal(size, fabric.height, 4),
+      heightFieldToNormal(size, size, fabric.height, 4),
       size,
       size,
       false,
@@ -1002,7 +1002,7 @@ function createKartMaps(opts: Required<PbrTextureOptions>): KartMaps {
       fabricRepeat,
     ),
     roughnessMap: makeDataTexture(
-      heightFieldToGray(size, fabric.roughness, 0, 1),
+      heightFieldToGray(size, size, fabric.roughness, 0, 1),
       size,
       size,
       false,

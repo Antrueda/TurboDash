@@ -133,30 +133,32 @@ export function buildHeightField(
 }
 
 /**
- * Convert a height field into tangent-space normal map RGBA8 pixels.
- * Neighbours wrap around the tile so the resulting texture is seamless.
+ * Convert a height field (row-major, `heightPx` rows of `width` samples) into
+ * tangent-space normal map RGBA8 pixels. Neighbours wrap around both axes so
+ * the resulting texture is seamless; supports non-square fields (2:1 tread).
  */
 export function heightFieldToNormal(
-  size: number,
+  width: number,
+  heightPx: number,
   height: Float32Array | Uint8Array,
   strength: number,
 ): Uint8Array {
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    const yUp = wrapIndex(y - 1, size);
-    const yDown = wrapIndex(y + 1, size);
-    for (let x = 0; x < size; x++) {
-      const xLeft = wrapIndex(x - 1, size);
-      const xRight = wrapIndex(x + 1, size);
-      const hL = height[y * size + xLeft];
-      const hR = height[y * size + xRight];
-      const hU = height[yUp * size + x];
-      const hD = height[yDown * size + x];
+  const data = new Uint8Array(width * heightPx * 4);
+  for (let y = 0; y < heightPx; y++) {
+    const yUp = wrapIndex(y - 1, heightPx);
+    const yDown = wrapIndex(y + 1, heightPx);
+    for (let x = 0; x < width; x++) {
+      const xLeft = wrapIndex(x - 1, width);
+      const xRight = wrapIndex(x + 1, width);
+      const hL = height[y * width + xLeft];
+      const hR = height[y * width + xRight];
+      const hU = height[yUp * width + x];
+      const hD = height[yDown * width + x];
 
       const nx = (hL - hR) * strength;
       const ny = (hU - hD) * strength;
       const invLen = 1 / Math.hypot(nx, ny, 1);
-      const o = (y * size + x) * 4;
+      const o = (y * width + x) * 4;
       data[o] = Math.round(clamp01(nx * invLen * 0.5 + 0.5) * 255);
       data[o + 1] = Math.round(clamp01(ny * invLen * 0.5 + 0.5) * 255);
       data[o + 2] = Math.round(clamp01(invLen * 0.5 + 0.5) * 255);
@@ -166,16 +168,17 @@ export function heightFieldToNormal(
   return data;
 }
 
-/** Remap a height field into opaque grayscale RGBA8 pixels (used for roughness). */
+/** Remap a height field (row-major, `width` × `heightPx`) into opaque grayscale RGBA8 pixels. */
 export function heightFieldToGray(
-  size: number,
+  width: number,
+  heightPx: number,
   height: Float32Array | Uint8Array,
   min = 0,
   max = 1,
 ): Uint8Array {
-  const data = new Uint8Array(size * size * 4);
+  const data = new Uint8Array(width * heightPx * 4);
   const span = max - min || 1;
-  for (let i = 0; i < size * size; i++) {
+  for (let i = 0; i < width * heightPx; i++) {
     const value = Math.round(clamp01((height[i] - min) / span) * 255);
     data[i * 4] = value;
     data[i * 4 + 1] = value;

@@ -336,6 +336,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
     const camera2 = new THREE.PerspectiveCamera(64, 1, 0.1, 600);
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const hemiLight = new THREE.HemisphereLight('#b8e6ff', '#cbd5e1', 0.85);
     scene.add(hemiLight);
@@ -384,7 +385,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       activeHudPresets = presets;
       kartRigMap.forEach((rig) => scene.remove(rig.root));
       if (disposeKartBase) disposeKartBase();
-      const built = createAllKartRigs(presets);
+      const built = createAllKartRigs(presets, {
+        anisotropy: maxAnisotropy,
+        lowQuality: isSoftwareGl,
+      });
       kartRigMap = built.rigs;
       disposeKartBase = built.dispose;
       kartRigMap.forEach((rig) => scene.add(rig.root));
@@ -517,7 +521,6 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
     let activeTrack = resolveActiveTrack();
     let trackScene: TrackSceneObjects | null = null;
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const sceneFog = new THREE.Fog(activeTrack.fogColor, 130, 380);
     scene.fog = sceneFog;

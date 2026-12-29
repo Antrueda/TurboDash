@@ -78,7 +78,7 @@ test('buildHeightField samples the wrapped tile domain', () => {
 test('heightFieldToNormal produces flat normals for a flat field', () => {
   const size = 8;
   const flat = new Float32Array(size * size).fill(0.5);
-  const data = heightFieldToNormal(size, flat, 8);
+  const data = heightFieldToNormal(size, size, flat, 8);
   assert.equal(data.length, size * size * 4);
   for (let i = 0; i < size * size; i++) {
     assert.equal(data[i * 4], 128);
@@ -91,7 +91,7 @@ test('heightFieldToNormal produces flat normals for a flat field', () => {
 test('heightFieldToNormal encodes unit normals with positive Z for a ripple field', () => {
   const size = 16;
   const field = buildHeightField(size, (u, v) => 0.5 + 0.25 * Math.sin(u * Math.PI * 2) * Math.cos(v * Math.PI * 2));
-  const data = heightFieldToNormal(size, field, 12);
+  const data = heightFieldToNormal(size, size, field, 12);
   let varied = false;
   for (let i = 0; i < size * size; i++) {
     const [nx, ny, nz] = decodeNormal(data, i);
@@ -107,7 +107,7 @@ test('heightFieldToNormal wraps at tile borders consistently', () => {
   const size = 16;
   const periodic = (u: number, v: number) => 0.5 + 0.3 * Math.sin(u * Math.PI * 2) * Math.sin(v * Math.PI * 2);
   const field = buildHeightField(size, periodic);
-  const data = heightFieldToNormal(size, field, 10);
+  const data = heightFieldToNormal(size, size, field, 10);
   // Explicit wrapped gradient at (0, 0) equals the one encoded from wrapped neighbours.
   const hL = field[0 * size + (size - 1)];
   const hR = field[0 * size + 1];
@@ -127,11 +127,47 @@ test('heightFieldToGray remaps the height range into 0..255', () => {
   const size = 4;
   const field = new Float32Array(size * size);
   for (let i = 0; i < field.length; i++) field[i] = i / (field.length - 1);
-  const data = heightFieldToGray(size, field, 0, 1);
+  const data = heightFieldToGray(size, size, field, 0, 1);
   assert.equal(data.length, size * size * 4);
   assert.equal(data[0], 0);
   assert.equal(data[(field.length - 1) * 4], 255);
   assert.equal(data[3], 255);
   assert.equal(data[0], data[1]);
   assert.equal(data[1], data[2]);
+});
+
+test('heightFieldToNormal supports non-square fields (2:1 tire tread)', () => {
+  const width = 32;
+  const heightPx = 16;
+  const field = new Float32Array(width * heightPx);
+  for (let y = 0; y < heightPx; y++) {
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const v = (y + 0.5) / heightPx;
+      field[y * width + x] = 0.38 + 0.34 * Math.abs(Math.sin(u * Math.PI * 4)) * Math.abs(Math.sin(v * Math.PI));
+    }
+  }
+  const data = heightFieldToNormal(width, heightPx, field, 10);
+  assert.equal(data.length, width * heightPx * 4);
+  for (let i = 0; i < width * heightPx; i++) {
+    const [nx, ny, nz] = decodeNormal(data, i);
+    assert.ok(nx !== 0 || ny !== 0 || nz !== 0, `pixel ${i} must not be black`);
+    assert.ok(Math.abs(Math.hypot(nx, ny, nz) - 1) < 0.03, `pixel ${i} must be unit length`);
+    assert.ok(nz > 0, 'tangent-space normals must point out of the surface');
+  }
+  // Wrapped borders must be encoded from real neighbours, not left as default zeros.
+  assert.notEqual(data[2], 255);
+  assert.notEqual(data[((heightPx - 1) * width) * 4 + 2], 255);
+});
+
+test('heightFieldToGray supports non-square fields', () => {
+  const width = 16;
+  const heightPx = 8;
+  const field = new Float32Array(width * heightPx).fill(0.75);
+  const data = heightFieldToGray(width, heightPx, field, 0, 1);
+  assert.equal(data.length, width * heightPx * 4);
+  const expected = Math.round(0.75 * 255);
+  assert.equal(data[0], expected);
+  assert.equal(data[(width * heightPx - 1) * 4], expected);
+  assert.equal(data[(width * heightPx - 1) * 4 + 3], 255);
 });
