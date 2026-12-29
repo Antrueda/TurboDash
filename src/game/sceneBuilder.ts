@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
-import { getTerrainProtectedRadius, samplePerimeterTerrainHeight } from './terrain';
+import { getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight } from './terrain';
 import { TrackDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
@@ -591,26 +591,15 @@ function buildBiomeScenery(
     sunMat = daySky.sunMat;
   }
 
-  // 1. Procedural 3D perimeter terrain. The road remains a separate mesh;
-  // only the landscape outside a track-aware safety corridor is elevated.
+  // 1. Sectorized procedural terrain with distance-based geometry LOD.
+  // All sectors sample the same world-space height field and texture UV space.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const terrainSegments = isSoftwareGl ? 64 : 128;
-  const floorGeo = new THREE.PlaneGeometry(580, 580, terrainSegments, terrainSegments);
-  floorGeo.rotateX(-Math.PI / 2);
-
   const protectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
-  const posAttr = floorGeo.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    posAttr.setY(i, samplePerimeterTerrainHeight(vx, vz, {
-      isNight,
-      protectedRadius,
-    }));
-  }
-  floorGeo.computeVertexNormals();
-
-  const floorMat = new THREE.MeshStandardMaterial({
+  const terrainSize = 580;
+  const sectorCount = 3;
+  const sectorSize = terrainSize / sectorCount;
+  const sectorHalf = sectorSize * 0.5;
+  const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainSet.map,
     normalMap: terrainSet.normalMap,
     roughnessMap: terrainSet.roughnessMap,
@@ -619,11 +608,114 @@ function buildBiomeScenery(
     roughness: 1,
     metalness: 0,
   });
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.y = 0;
-  floorMesh.receiveShadow = true;
-  group.add(floorMesh);
-  disposables.push(floorGeo, floorMat);
+
+  const buildTerrainSector = (
+    centerX: number,
+    centerZ: number,
+    segments: number,
+  ): THREE.BufferGeometry => {
+    const geometry = new THREE.BufferGeometry();
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const rowSize = segments + 1;
+    const skirtDepth = 8;
+
+    const addVertex = (worldX: number, worldZ: number, y: number): number => {
+      const index = positions.length / 3;
+      positions.push(worldX - centerX, y, worldZ - centerZ);
+      // Preserve one continuous texture scale across sector boundaries.
+      uvs.push((worldX + terrainSize * 0.5) / terrainSize, (terrainSize * 0.5 - worldZ) / terrainSize);
+      return index;
+    };
+
+    for (let zIndex = 0; zIndex <= segments; zIndex++) {
+      const localZ = -sectorHalf + (zIndex / segments) * sectorSize;
+      const worldZ = centerZ + localZ;
+      for (let xIndex = 0; xIndex <= segments; xIndex++) {
+        const localX = -sectorHalf + (xIndex / segments) * sectorSize;
+        const worldX = centerX + localX;
+        const height = samplePerimeterTerrainHeight(worldX, worldZ, { isNight, protectedRadius });
+        addVertex(worldX, worldZ, height);
+      }
+    }
+
+    for (let zIndex = 0; zIndex < segments; zIndex++) {
+      for (let xIndex = 0; xIndex < segments; xIndex++) {
+        const a = zIndex * rowSize + xIndex;
+        const b = (zIndex + 1) * rowSize + xIndex;
+        const c = b + 1;
+        const d = a + 1;
+        // Winding produces upward-facing triangles in world space.
+        indices.push(a, b, c, a, c, d);
+      }
+    }
+
+    const addSkirt = (edgeIndices: number[], reverse: boolean) => {
+      const lowerIndices = edgeIndices.map((topIndex) => {
+        const source = topIndex * 3;
+        const uvSource = topIndex * 2;
+        const lower = positions.length / 3;
+        positions.push(positions[source], positions[source + 1] - skirtDepth, positions[source + 2]);
+        uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        return lower;
+      });
+      for (let i = 0; i < edgeIndices.length - 1; i++) {
+        const topA = edgeIndices[i];
+        const topB = edgeIndices[i + 1];
+        const lowA = lowerIndices[i];
+        const lowB = lowerIndices[i + 1];
+        if (reverse) indices.push(topA, lowA, topB, topB, lowA, lowB);
+        else indices.push(topA, topB, lowB, topA, lowB, lowA);
+      }
+    };
+
+    // Short terrain skirts hide tiny cracks where adjacent LOD grids meet.
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i), false); // north
+    addSkirt(Array.from({ length: rowSize }, (_, i) => segments * rowSize + i), true); // south
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i * rowSize), true); // west
+    addSkirt(Array.from({ length: rowSize }, (_, i) => i * rowSize + segments), false); // east
+
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+
+  for (let sectorZ = 0; sectorZ < sectorCount; sectorZ++) {
+    for (let sectorX = 0; sectorX < sectorCount; sectorX++) {
+      const centerX = -terrainSize * 0.5 + (sectorX + 0.5) * sectorSize;
+      const centerZ = -terrainSize * 0.5 + (sectorZ + 0.5) * sectorSize;
+      const minX = centerX - sectorHalf;
+      const maxX = centerX + sectorHalf;
+      const minZ = centerZ - sectorHalf;
+      const maxZ = centerZ + sectorHalf;
+      const nearestX = THREE.MathUtils.clamp(0, minX, maxX);
+      const nearestZ = THREE.MathUtils.clamp(0, minZ, maxZ);
+      const minRadius = Math.hypot(nearestX, nearestZ);
+      const maxRadius = Math.max(
+        Math.hypot(minX, minZ),
+        Math.hypot(minX, maxZ),
+        Math.hypot(maxX, minZ),
+        Math.hypot(maxX, maxZ),
+      );
+      const segments = getTerrainLodSegments(
+        minRadius,
+        maxRadius,
+        protectedRadius,
+        undefined,
+        isSoftwareGl,
+      );
+      const floorGeo = buildTerrainSector(centerX, centerZ, segments);
+      const floorMesh = new THREE.Mesh(floorGeo, terrainMat);
+      floorMesh.position.set(centerX, 0, centerZ);
+      floorMesh.receiveShadow = true;
+      group.add(floorMesh);
+      disposables.push(floorGeo);
+    }
+  }
+  disposables.push(terrainMat);
 
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
   const waterSet = getWaterMaps(track.biome, pbrOpts);
