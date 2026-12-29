@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { fbm, valueNoise } from './textureNoise';
-import { getCoastalSeaFade } from './riverGeometry';
+import { getCoastalSeaFade, getCoastalShorelineX } from './riverGeometry';
 import type { TerrainLandscapeStyle } from './types';
 
 export interface TerrainTrackSample {
