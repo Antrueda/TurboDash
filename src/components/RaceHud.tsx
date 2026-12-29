@@ -195,6 +195,19 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 {hud.speedKmh} km/h
               </div>
             </div>
+            <div
+              role="progressbar"
+              aria-label="Carga de derrape del jugador 1"
+              aria-valuemin={0}
+              aria-valuemax={2}
+              aria-valuenow={Number(hud.driftCharge.toFixed(2))}
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-700"
+            >
+              <div
+                className="h-full rounded-full bg-sky-400 transition-[width] duration-100"
+                style={{ width: `${Math.min(100, Math.max(0, (hud.driftCharge / 2) * 100))}%` }}
+              />
+            </div>
           </div>
 
           {/* Center Controls + Live Weather Pill */}
@@ -290,6 +303,19 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <div data-testid="hud-rank-p2" className="font-display font-black text-2xl sm:text-3xl leading-none text-white tabular-nums">
                 {p2.rank}º<span className="text-sm text-slate-300 font-bold">/{hud.totalKarts}</span>
               </div>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Carga de derrape del jugador 2"
+              aria-valuemin={0}
+              aria-valuemax={2}
+              aria-valuenow={Number(p2.driftCharge.toFixed(2))}
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-700"
+            >
+              <div
+                className="h-full rounded-full bg-amber-400 transition-[width] duration-100"
+                style={{ width: `${Math.min(100, Math.max(0, (p2.driftCharge / 2) * 100))}%` }}
+              />
             </div>
           </div>
         </div>
@@ -589,6 +615,19 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 <span className="text-sky-300 font-mono-num font-bold">Sala {onlineRoomCode}</span>
               </>
             )}
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Carga de derrape"
+            aria-valuemin={0}
+            aria-valuemax={2}
+            aria-valuenow={Number(hud.driftCharge.toFixed(2))}
+            className="mt-1.5 h-1.5 w-40 max-w-full overflow-hidden rounded-full bg-slate-700"
+          >
+            <div
+              className="h-full rounded-full bg-sky-400 transition-[width] duration-100"
+              style={{ width: `${Math.min(100, Math.max(0, (hud.driftCharge / 2) * 100))}%` }}
+            />
           </div>
         </div>
 
