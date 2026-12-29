@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { KartPreset } from './types';
+import { getKartMaps, type KartMaps } from './textures';
 
 export interface KartRig {
   root: THREE.Group;
@@ -50,38 +51,6 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createTireTreadTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(0, 0, 128, 64);
-
-  // High-contrast rubber tread blocks so rotation is clearly visible from behind
-  for (let x = 0; x < 128; x += 32) {
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(x + 3, 4, 14, 22);
-    ctx.fillRect(x + 17, 38, 14, 22);
-
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(x + 5, 6, 10, 8);
-    ctx.fillRect(x + 19, 50, 10, 8);
-  }
-
-  // Center racing slick groove
-  ctx.fillStyle = '#090d16';
-  ctx.fillRect(0, 29, 128, 6);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.repeat.set(4, 1);
-  return tex;
-}
-
 function createNumberDecalTexture(numberLabel: string, accentColor: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -119,7 +88,7 @@ function createNumberDecalTexture(numberLabel: string, accentColor: string): THR
 function buildKartRig(
   preset: KartPreset,
   shadowTex: THREE.Texture,
-  tireTreadTex: THREE.Texture,
+  kartMaps: KartMaps,
   disposables: Array<{ dispose: () => void }>,
 ): KartRig {
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -147,6 +116,7 @@ function buildKartRig(
   root.add(shadowDisc);
 
   // Calibrated PBR Material Library (varied roughness & metalness)
+  // Shared cached kart maps (textures.ts): never tracked for disposal here.
   const paintMat = track(
     new THREE.MeshPhysicalMaterial({
       color: preset.bodyColor,
@@ -154,23 +124,36 @@ function buildKartRig(
       metalness: 0.34,
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
+      normalMap: kartMaps.paintFlakeNormal,
+      clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
+  paintMat.normalScale.set(0.12, 0.12);
+  paintMat.clearcoatNormalScale.set(0.1, 0.1);
   const accentMat = track(
     new THREE.MeshPhysicalMaterial({
       color: preset.accentColor,
       roughness: 0.24,
       metalness: 0.42,
       clearcoat: 0.75,
+      normalMap: kartMaps.paintFlakeNormal,
+      clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
+  accentMat.normalScale.set(0.12, 0.12);
+  accentMat.clearcoatNormalScale.set(0.1, 0.1);
   const carbonMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#111827',
-      roughness: 0.68,
-      metalness: 0.18,
+      color: '#ffffff',
+      map: kartMaps.carbon.map,
+      normalMap: kartMaps.carbon.normalMap,
+      roughnessMap: kartMaps.carbon.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.35,
+      envMapIntensity: 0.9,
     }),
   );
+  carbonMat.normalScale.set(kartMaps.carbon.normalScale, kartMaps.carbon.normalScale);
   const chromeMat = track(
     new THREE.MeshStandardMaterial({
       color: '#f1f5f9',
@@ -458,6 +441,80 @@ function buildKartRig(
     });
   }
 
+  // Side mirrors: aero pod on a short stalk + dark reflective glass
+  const mirrorStalkGeo = track(new THREE.BoxGeometry(0.2, 0.022, 0.022));
+  const mirrorPodGeo = track(new THREE.BoxGeometry(0.11, 0.085, 0.075));
+  const mirrorGlassGeo = track(new THREE.BoxGeometry(0.088, 0.066, 0.012));
+  const mirrorGlassMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#0b1220',
+      roughness: 0.06,
+      metalness: 0.95,
+    }),
+  );
+  [-1, 1].forEach((side) => {
+    const mirror = new THREE.Group();
+    mirror.position.set(side * 0.56, baseY + 0.62, 0.3);
+    mirror.rotation.y = side * -0.24;
+    const stalk = new THREE.Mesh(mirrorStalkGeo, carbonMat);
+    stalk.position.x = -side * 0.11;
+    stalk.position.z = 0.02;
+    const pod = new THREE.Mesh(mirrorPodGeo, accentMat);
+    pod.castShadow = true;
+    const glass = new THREE.Mesh(mirrorGlassGeo, mirrorGlassMat);
+    glass.position.set(0, 0, -0.045);
+    mirror.add(stalk, pod, glass);
+    bodyGroup.add(mirror);
+  });
+
+  // Front splitter lip (carbon blade under the nose), tuned per body style
+  if (preset.bodyStyle === 'formula') {
+    const splitterGeo = track(new THREE.BoxGeometry(1.66, 0.035, 0.34));
+    const splitter = new THREE.Mesh(splitterGeo, carbonMat);
+    splitter.position.set(0, 0.18, 1.6);
+    splitter.castShadow = true;
+    bodyGroup.add(splitter);
+  } else if (preset.bodyStyle === 'buggy') {
+    const splitterGeo = track(new THREE.BoxGeometry(1.1, 0.035, 0.2));
+    const splitter = new THREE.Mesh(splitterGeo, carbonMat);
+    splitter.position.set(0, 0.16, 1.56);
+    splitter.castShadow = true;
+    bodyGroup.add(splitter);
+  } else {
+    const splitterGeo = track(new THREE.BoxGeometry(1.8, 0.035, 0.42));
+    const splitter = new THREE.Mesh(splitterGeo, carbonMat);
+    splitter.position.set(0, 0.165, 1.46);
+    splitter.castShadow = true;
+    bodyGroup.add(splitter);
+  }
+
+  // Body-style aero / engine detail
+  if (preset.bodyStyle === 'formula') {
+    const ventGeo = track(new THREE.BoxGeometry(0.24, 0.03, 0.4));
+    [-0.6, 0.6].forEach((vx) => {
+      const vent = new THREE.Mesh(ventGeo, carbonMat);
+      vent.position.set(vx, baseY + 0.495, 0.3);
+      vent.castShadow = true;
+      bodyGroup.add(vent);
+    });
+  } else if (preset.bodyStyle === 'buggy') {
+    const stackGeo = track(new THREE.CylinderGeometry(0.04, 0.055, 0.44, 8));
+    [-0.56, 0.56].forEach((sx) => {
+      const stack = new THREE.Mesh(stackGeo, chromeMat);
+      stack.position.set(sx, 1.12, -0.9);
+      stack.castShadow = true;
+      bodyGroup.add(stack);
+    });
+  } else {
+    const louvreGeo = track(new THREE.BoxGeometry(0.24, 0.03, 0.34));
+    [-0.5, 0.5].forEach((lx) => {
+      const louvre = new THREE.Mesh(louvreGeo, carbonMat);
+      louvre.position.set(lx, baseY + 0.495, -0.62);
+      louvre.castShadow = true;
+      bodyGroup.add(louvre);
+    });
+  }
+
   // 4. Flared Megaphone Exhausts (LatheGeometry) + Dual-Core Boost Flames
   const exhaustPoints = [
     new THREE.Vector2(0.08, 0.0),
@@ -606,6 +663,37 @@ function buildKartRig(
   shifterLever.add(shifterShaft, shifterKnob);
   bodyGroup.add(shifterLever);
 
+  // Driver suit fabric materials (racing suit colors preserved: body paint / accent)
+  const suitMat = track(
+    new THREE.MeshStandardMaterial({
+      color: preset.bodyColor,
+      roughness: 0.82,
+      metalness: 0.05,
+      normalMap: kartMaps.suitFabric.normalMap,
+      roughnessMap: kartMaps.suitFabric.roughnessMap,
+    }),
+  );
+  suitMat.normalScale.set(kartMaps.suitFabric.normalScale, kartMaps.suitFabric.normalScale);
+  const suitAccentMat = track(
+    new THREE.MeshStandardMaterial({
+      color: preset.accentColor,
+      roughness: 0.78,
+      metalness: 0.08,
+      normalMap: kartMaps.suitFabric.normalMap,
+      roughnessMap: kartMaps.suitFabric.roughnessMap,
+    }),
+  );
+  suitAccentMat.normalScale.set(kartMaps.suitFabric.normalScale, kartMaps.suitFabric.normalScale);
+  const harnessMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      roughness: 0.66,
+      metalness: 0.12,
+      normalMap: kartMaps.suitFabric.normalMap,
+    }),
+  );
+  harnessMat.normalScale.set(0.5, 0.5);
+
   // Articulated Driver Shoulders, 2-Segment Arms & Hands in bodyGroup (visible in both 1st & 3rd person!)
   const shoulderGeo = track(new THREE.SphereGeometry(0.076, 14, 10));
   const shoulderPadGeo = track(
@@ -613,7 +701,7 @@ function buildKartRig(
   );
   const buildShoulder = (sideSign: number) => {
     const grp = new THREE.Group();
-    const ball = new THREE.Mesh(shoulderGeo, paintMat);
+    const ball = new THREE.Mesh(shoulderGeo, suitMat);
     const pad = new THREE.Mesh(shoulderPadGeo, accentMat);
     pad.scale.set(1.06, 0.78, 1.16);
     pad.position.set(sideSign * 0.008, 0.016, 0.004);
@@ -627,14 +715,14 @@ function buildKartRig(
   const shoulderPosRight: [number, number, number] = [-0.265, baseY + 0.71, 0.0];
 
   const elbowGeo = track(new THREE.SphereGeometry(0.06, 10, 8));
-  const leftElbowMesh = new THREE.Mesh(elbowGeo, paintMat);
-  const rightElbowMesh = new THREE.Mesh(elbowGeo, paintMat);
+  const leftElbowMesh = new THREE.Mesh(elbowGeo, suitMat);
+  const rightElbowMesh = new THREE.Mesh(elbowGeo, suitMat);
 
   const limbGeo = track(new THREE.CapsuleGeometry(0.055, 1.0, 6, 10));
-  const leftUpperArm = new THREE.Mesh(limbGeo, paintMat);
-  const leftForearm = new THREE.Mesh(limbGeo, paintMat);
-  const rightUpperArm = new THREE.Mesh(limbGeo, paintMat);
-  const rightForearm = new THREE.Mesh(limbGeo, paintMat);
+  const leftUpperArm = new THREE.Mesh(limbGeo, suitMat);
+  const leftForearm = new THREE.Mesh(limbGeo, suitMat);
+  const rightUpperArm = new THREE.Mesh(limbGeo, suitMat);
+  const rightForearm = new THREE.Mesh(limbGeo, suitMat);
   [leftUpperArm, leftForearm, rightUpperArm, rightForearm].forEach((m) => {
     m.castShadow = true;
   });
@@ -642,12 +730,16 @@ function buildKartRig(
   const gloveGeo = track(new THREE.SphereGeometry(0.068, 12, 10));
   const wristCuffGeo = track(new THREE.CylinderGeometry(0.052, 0.056, 0.065, 10));
   wristCuffGeo.rotateX(Math.PI / 2);
+  const knuckleGeo = track(new THREE.BoxGeometry(0.085, 0.022, 0.06));
   const buildHand = () => {
     const grp = new THREE.Group();
     const glove = new THREE.Mesh(gloveGeo, carbonMat);
-    const cuff = new THREE.Mesh(wristCuffGeo, accentMat);
+    const cuff = new THREE.Mesh(wristCuffGeo, suitAccentMat);
     cuff.position.set(0, -0.01, -0.042);
-    grp.add(glove, cuff);
+    const knuckle = new THREE.Mesh(knuckleGeo, accentMat);
+    knuckle.position.set(0, 0.048, 0.012);
+    knuckle.rotation.x = 0.25;
+    grp.add(glove, cuff, knuckle);
     return grp;
   };
   const leftHand = buildHand();
@@ -677,11 +769,23 @@ function buildKartRig(
 
   const torsoMesh = new THREE.Mesh(
     track(new THREE.CapsuleGeometry(0.28, 0.28, 6, 14)),
-    accentMat,
+    suitAccentMat,
   );
   torsoMesh.position.set(0, baseY + 0.72, -0.02);
   torsoMesh.castShadow = true;
   driverGroup.add(torsoMesh);
+
+  // 5-point harness straps over the shoulders + center buckle
+  const strapGeo = track(new THREE.BoxGeometry(0.075, 0.38, 0.035));
+  [1, -1].forEach((sideSign) => {
+    const strap = new THREE.Mesh(strapGeo, harnessMat);
+    strap.position.set(sideSign * 0.135, baseY + 0.83, 0.24);
+    strap.rotation.z = -sideSign * 0.28;
+    driverGroup.add(strap);
+  });
+  const buckle = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 0.075, 0.045)), accentMat);
+  buckle.position.set(0, baseY + 0.72, 0.265);
+  driverGroup.add(buckle);
 
   const helmetMat = track(
     new THREE.MeshPhysicalMaterial({
@@ -690,24 +794,53 @@ function buildKartRig(
       metalness: 0.32,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
+      normalMap: kartMaps.paintFlakeNormal,
+      clearcoatNormalMap: kartMaps.paintFlakeNormal,
     }),
   );
+  helmetMat.normalScale.set(0.1, 0.1);
+  helmetMat.clearcoatNormalScale.set(0.08, 0.08);
   const helmetMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.36, 20, 16)), helmetMat);
   helmetMesh.position.set(0, baseY + 1.18, 0.02);
   helmetMesh.castShadow = true;
   driverGroup.add(helmetMesh);
+
+  // Helmet livery band wrapping the upper shell
+  const stripeMesh = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.368, 18, 2, 0, Math.PI * 2, Math.PI * 0.33, Math.PI * 0.09)),
+    accentMat,
+  );
+  stripeMesh.position.copy(helmetMesh.position);
+  driverGroup.add(stripeMesh);
 
   // Curved helmet aero crest fin
   const crestMesh = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 0.14, 0.52)), accentMat);
   crestMesh.position.set(0, baseY + 1.48, -0.02);
   driverGroup.add(crestMesh);
 
+  // Helmet chin bar + neck collar
+  const chinBar = new THREE.Mesh(track(new THREE.BoxGeometry(0.3, 0.1, 0.07)), harnessMat);
+  chinBar.position.set(0, baseY + 0.97, 0.31);
+  chinBar.rotation.x = 0.62;
+  chinBar.castShadow = true;
+  driverGroup.add(chinBar);
+  const collarGeo = track(new THREE.TorusGeometry(0.29, 0.05, 8, 16));
+  collarGeo.rotateX(Math.PI / 2);
+  const collar = new THREE.Mesh(collarGeo, harnessMat);
+  collar.position.set(0, baseY + 0.96, 0.0);
+  collar.castShadow = true;
+  driverGroup.add(collar);
+
+  // Dark, glassy, opaque tinted visor
   const visorMat = track(
     new THREE.MeshPhysicalMaterial({
       color: '#090d16',
-      roughness: 0.05,
-      metalness: 0.65,
+      roughness: 0.04,
+      metalness: 0.9,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.25,
+      reflectivity: 0.9,
     }),
   );
   const visorMesh = new THREE.Mesh(
@@ -745,7 +878,7 @@ function buildKartRig(
   antennaTip.position.set(-0.66, baseY + 1.16, -1.16);
   bodyGroup.add(antennaTip);
 
-  // 7. Four Sculpted Wheels with Textured Tread Sleeve, Dished Lip & 5-Spoke Alloy Rim
+  // 7. Four Sculpted Wheels with PBR Tread Sleeve, Brake Assembly & 5-Spoke Alloy Rim
   const tireRadius = preset.bodyStyle === 'buggy' ? 0.46 : 0.4;
   const tireGeo = track(new THREE.CylinderGeometry(tireRadius, tireRadius, 0.36, 22));
   tireGeo.rotateZ(Math.PI / 2);
@@ -766,20 +899,34 @@ function buildKartRig(
   const spokeGeo = track(new THREE.BoxGeometry(0.38, 0.075, tireRadius * 0.56));
   const markerGeo = track(new THREE.BoxGeometry(0.41, 0.09, 0.09));
 
+  // Brake + hub detail (low-poly geometries shared between the four wheels)
+  const brakeDiscGeo = track(
+    new THREE.CylinderGeometry(tireRadius * 0.47, tireRadius * 0.47, 0.028, 16),
+  );
+  brakeDiscGeo.rotateZ(Math.PI / 2);
+  const brakeCaliperGeo = track(
+    new THREE.BoxGeometry(0.06, tireRadius * 0.24, tireRadius * 0.4),
+  );
+  const hubCapGeo = track(
+    new THREE.CylinderGeometry(tireRadius * 0.16, tireRadius * 0.16, 0.05, 10),
+  );
+  hubCapGeo.rotateZ(Math.PI / 2);
+  const lugGeo = track(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 6));
+  lugGeo.rotateZ(Math.PI / 2);
+  const rimRingGeo = track(new THREE.TorusGeometry(tireRadius * 0.5, 0.016, 6, 18));
+  rimRingGeo.rotateY(Math.PI / 2);
+  const lugCount = 5;
+
   const tireMat = track(
     new THREE.MeshStandardMaterial({
       color: '#111827',
-      roughness: 0.85,
-      metalness: 0.06,
+      roughness: 0.9,
+      metalness: 0.05,
+      normalMap: kartMaps.tireTread.normalMap,
+      roughnessMap: kartMaps.tireTread.roughnessMap,
     }),
   );
-  const treadMat = track(
-    new THREE.MeshStandardMaterial({
-      map: tireTreadTex,
-      roughness: 0.78,
-      metalness: 0.08,
-    }),
-  );
+  tireMat.normalScale.set(kartMaps.tireTread.normalScale, kartMaps.tireTread.normalScale);
   const barrelMat = track(
     new THREE.MeshStandardMaterial({
       color: '#1e293b',
@@ -787,9 +934,17 @@ function buildKartRig(
       metalness: 0.55,
     }),
   );
+  const brakeDiscMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#475569',
+      roughness: 0.38,
+      metalness: 0.85,
+    }),
+  );
 
   const frontWheels: THREE.Group[] = [];
   const allWheels: THREE.Group[] = [];
+  const lugMatrix = new THREE.Matrix4();
   const wheelCoords: Array<[number, number, number, boolean]> = [
     [-0.98, tireRadius, 0.96, true],
     [0.98, tireRadius, 0.96, true],
@@ -803,16 +958,17 @@ function buildKartRig(
     const spinGroup = new THREE.Group();
     const scale = isFront ? 1.0 : 1.14;
     spinGroup.scale.set(scale, scale, scale);
+    const outerSign = wx < 0 ? -1 : 1;
 
     const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.castShadow = true;
-    const treadSleeve = new THREE.Mesh(treadSleeveGeo, treadMat);
+    const treadSleeve = new THREE.Mesh(treadSleeveGeo, tireMat);
     const barrel = new THREE.Mesh(rimBarrelGeo, barrelMat);
 
     const outerLip = new THREE.Mesh(rimLipGeo, chromeMat);
-    outerLip.position.x = wx < 0 ? -0.155 : 0.155;
+    outerLip.position.x = outerSign * 0.155;
     const innerLip = new THREE.Mesh(rimLipGeo, chromeMat);
-    innerLip.position.x = wx < 0 ? 0.155 : -0.155;
+    innerLip.position.x = -outerSign * 0.155;
 
     // 5-spoke star with 1 accent hero spoke + rim marker so spinning is unmistakable
     for (let s = 0; s < 5; s++) {
@@ -828,8 +984,51 @@ function buildKartRig(
     marker.position.set(0, tireRadius * 0.62, 0);
 
     const hub = new THREE.Mesh(hubGeo, paintMat);
-    spinGroup.add(tire, treadSleeve, barrel, outerLip, innerLip, marker, hub);
-    pivot.add(spinGroup);
+
+    // Brake rotor, hub cap, rim accent ring + 5 lug nuts spin with the wheel
+    const brakeDisc = new THREE.Mesh(brakeDiscGeo, brakeDiscMat);
+    brakeDisc.position.x = outerSign * 0.138;
+    brakeDisc.receiveShadow = true;
+    const hubCap = new THREE.Mesh(hubCapGeo, chromeMat);
+    hubCap.position.x = outerSign * 0.215;
+    hubCap.castShadow = true;
+    const rimRing = new THREE.Mesh(rimRingGeo, accentMat);
+    rimRing.position.x = outerSign * 0.195;
+
+    const lugs = track(new THREE.InstancedMesh(lugGeo, chromeMat, lugCount));
+    for (let l = 0; l < lugCount; l++) {
+      const la = (l / lugCount) * Math.PI * 2;
+      lugMatrix.makeTranslation(
+        outerSign * 0.195,
+        Math.cos(la) * tireRadius * 0.26,
+        Math.sin(la) * tireRadius * 0.26,
+      );
+      lugs.setMatrixAt(l, lugMatrix);
+    }
+    lugs.instanceMatrix.needsUpdate = true;
+    lugs.computeBoundingSphere();
+
+    spinGroup.add(
+      tire,
+      treadSleeve,
+      barrel,
+      outerLip,
+      innerLip,
+      marker,
+      hub,
+      brakeDisc,
+      hubCap,
+      rimRing,
+      lugs,
+    );
+
+    // Brake caliper stays fixed to the upright (does not spin with the wheel)
+    const caliper = new THREE.Mesh(brakeCaliperGeo, brakeMat);
+    caliper.position.set(outerSign * 0.142 * scale, tireRadius * 0.36 * scale, 0);
+    caliper.scale.setScalar(scale);
+    caliper.castShadow = true;
+
+    pivot.add(spinGroup, caliper);
     root.add(pivot);
     allWheels.push(spinGroup);
     if (isFront) frontWheels.push(pivot);
@@ -879,17 +1078,25 @@ function buildKartRig(
   };
 }
 
-export function createAllKartRigs(presets: KartPreset[]): {
+export function createAllKartRigs(
+  presets: KartPreset[],
+  opts?: { anisotropy?: number; lowQuality?: boolean },
+): {
   rigs: Map<number, KartRig>;
   dispose: () => void;
 } {
   const disposables: Array<{ dispose: () => void }> = [];
   const shadowTex = createContactShadowTexture();
-  const tireTreadTex = createTireTreadTexture();
-  disposables.push(shadowTex, tireTreadTex);
+  disposables.push(shadowTex);
+  // Cached module-level PBR sets from textures.ts: shared across all karts and
+  // owned by the texture cache, so they are never pushed into `disposables`.
+  const kartMaps = getKartMaps({
+    anisotropy: opts?.anisotropy ?? 4,
+    lowQuality: opts?.lowQuality ?? false,
+  });
   const rigs = new Map<number, KartRig>();
   presets.forEach((preset, idx) => {
-    rigs.set(idx, buildKartRig(preset, shadowTex, tireTreadTex, disposables));
+    rigs.set(idx, buildKartRig(preset, shadowTex, kartMaps, disposables));
   });
   return {
     rigs,
