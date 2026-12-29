@@ -752,7 +752,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                   </span>
                 </button>
 
-                {!accessibility.autoAccelerate ? (
+                {!accessibility.autoAccelerate && (
                   <button
                     type="button"
                     aria-label="Acelerar"
@@ -766,29 +766,34 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                     onPointerCancel={() => {
                       inputRef.current.throttle = false;
                     }}
+                    onLostPointerCapture={() => {
+                      inputRef.current.throttle = false;
+                    }}
                     className="w-15 h-16 sm:w-20 sm:h-24 rounded-2xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white font-display font-black text-xs sm:text-sm flex items-center justify-center shadow-xl touch-none"
                   >
                     GAS
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label="Frenar"
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      inputRef.current.brake = true;
-                    }}
-                    onPointerUp={() => {
-                      inputRef.current.brake = false;
-                    }}
-                    onPointerCancel={() => {
-                      inputRef.current.brake = false;
-                    }}
-                    className="w-15 h-14 sm:w-18 sm:h-18 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-[11px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
-                  >
-                    Freno
-                  </button>
                 )}
+                <button
+                  type="button"
+                  aria-label="Frenar"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    inputRef.current.brake = true;
+                  }}
+                  onPointerUp={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  onPointerCancel={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  onLostPointerCapture={() => {
+                    inputRef.current.brake = false;
+                  }}
+                  className="w-15 h-14 sm:w-18 sm:h-18 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-[11px] sm:text-xs flex items-center justify-center shadow-xl touch-none"
+                >
+                  Freno
+                </button>
               </div>
             </div>
           </>
@@ -820,6 +825,36 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </div>
 
             <div className="flex items-end gap-1.5 sm:gap-2 shrink-0">
+              {!accessibility.autoAccelerate && (
+                <button
+                  type="button"
+                  aria-label="Acelerar"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    inputRef.current.throttle = true;
+                  }}
+                  onPointerUp={() => { inputRef.current.throttle = false; }}
+                  onPointerCancel={() => { inputRef.current.throttle = false; }}
+                  onLostPointerCapture={() => { inputRef.current.throttle = false; }}
+                  className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-emerald-600 active:bg-emerald-500 border-2 border-emerald-300 text-white font-display font-black text-xs flex items-center justify-center shadow-xl touch-none"
+                >
+                  GAS
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Frenar"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  inputRef.current.brake = true;
+                }}
+                onPointerUp={() => { inputRef.current.brake = false; }}
+                onPointerCancel={() => { inputRef.current.brake = false; }}
+                onLostPointerCapture={() => { inputRef.current.brake = false; }}
+                className="w-14 h-16 sm:w-18 sm:h-20 rounded-2xl bg-slate-950/80 active:bg-rose-600 border-2 border-slate-500/80 text-white font-bold text-xs flex items-center justify-center shadow-xl touch-none"
+              >
+                Freno
+              </button>
               <button
                 type="button"
                 aria-label="Saltar"
