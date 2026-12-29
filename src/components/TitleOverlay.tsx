@@ -178,7 +178,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 : 'text-slate-900'
             }`}
           >
-            Circuitos naranjas · Saltos, mapas vivos y asistencia total
+            Cinco biomas · Selva, caldera, nieve, costa y noche estelar
+          </p>
+          <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">
+            Modelos 3D CC0 de Poly Haven · Recursos opcionales compatibles con Blendkit
+          </p>
+          <p className="sr-only">
           </p>
         </div>
 
