@@ -584,8 +584,9 @@ function buildBiomeScenery(
   // A single meandering channel starts beyond the western terrain edge and
   // widens into the coastal sea. Its footprint also shapes the terrain below.
   const riverCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-300, 0, -136),
-    new THREE.Vector3(-250, 0, -112),
+    new THREE.Vector3(-170, 0, -76),
+    new THREE.Vector3(-150, 0, -66),
+    new THREE.Vector3(-120, 0, -54),
     new THREE.Vector3(-90, 0, -45),
     new THREE.Vector3(-5, 0, 12),
     new THREE.Vector3(75, 0, 70),
@@ -657,6 +658,7 @@ function buildBiomeScenery(
     minZ: number;
     maxZ: number;
     flat: boolean;
+    hasRiverChannel: boolean;
     currentTier: TerrainLodTier;
     meshes: Partial<Record<TerrainLodTier, THREE.Mesh>>;
   }
@@ -804,7 +806,7 @@ function buildBiomeScenery(
         disposables.push(geometry);
       }
 
-      terrainSectors.push({ minX, maxX, minZ, maxZ, flat, currentTier: initialTier, meshes });
+      terrainSectors.push({ minX, maxX, minZ, maxZ, flat, hasRiverChannel, currentTier: initialTier, meshes });
     }
   }
   disposables.push(terrainMat);
@@ -823,7 +825,10 @@ function buildBiomeScenery(
         const dzB = Math.max(sector.minZ - cameraB.z, 0, cameraB.z - sector.maxZ);
         nearestDistance = Math.min(nearestDistance, Math.hypot(dxB, dzB));
       }
-      const nextTier = chooseTerrainLodTier(nearestDistance, sector.currentTier);
+      const selectedTier = chooseTerrainLodTier(nearestDistance, sector.currentTier);
+      // Keep the river valley at least medium detail, even when it is far
+      // from both cameras, so its banks do not collapse into large triangles.
+      const nextTier = sector.hasRiverChannel && selectedTier === 'low' ? 'medium' : selectedTier;
       if (nextTier === sector.currentTier) continue;
       const previousMesh = sector.meshes[sector.currentTier];
       const nextMesh = sector.meshes[nextTier];
