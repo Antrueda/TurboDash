@@ -669,17 +669,27 @@ function buildBiomeScenery(
     }
 
     const addSkirt = (edgeIndices: number[], reverse: boolean) => {
-      const lowerIndices = edgeIndices.map((topIndex) => {
+      // Duplicate the upper edge so wall normals remain independent from the
+      // terrain surface normals at the same positions.
+      const upperIndices = edgeIndices.map((topIndex) => {
         const source = topIndex * 3;
         const uvSource = topIndex * 2;
+        const upper = positions.length / 3;
+        positions.push(positions[source], positions[source + 1], positions[source + 2]);
+        uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        return upper;
+      });
+      const lowerIndices = upperIndices.map((upperIndex) => {
+        const source = upperIndex * 3;
+        const uvSource = upperIndex * 2;
         const lower = positions.length / 3;
         positions.push(positions[source], positions[source + 1] - skirtDepth, positions[source + 2]);
         uvs.push(uvs[uvSource], uvs[uvSource + 1]);
         return lower;
       });
       for (let i = 0; i < edgeIndices.length - 1; i++) {
-        const topA = edgeIndices[i];
-        const topB = edgeIndices[i + 1];
+        const topA = upperIndices[i];
+        const topB = upperIndices[i + 1];
         const lowA = lowerIndices[i];
         const lowB = lowerIndices[i + 1];
         if (reverse) indices.push(topA, lowA, topB, topB, lowA, lowB);
@@ -760,14 +770,15 @@ function buildBiomeScenery(
     const cameraB = secondaryCamera?.position;
     for (const sector of terrainSectors) {
       if (sector.flat) continue;
-      const distanceToSector = (position: THREE.Vector3) => {
-        const dx = Math.max(sector.minX - position.x, 0, position.x - sector.maxX);
-        const dz = Math.max(sector.minZ - position.z, 0, position.z - sector.maxZ);
-        return Math.hypot(dx, dz);
-      };
-      const primaryDistance = distanceToSector(cameraA);
-      const secondaryDistance = cameraB ? distanceToSector(cameraB) : Infinity;
-      const nearestDistance = Math.min(primaryDistance, secondaryDistance);
+      const dxA = Math.max(sector.minX - cameraA.x, 0, cameraA.x - sector.maxX);
+      const dzA = Math.max(sector.minZ - cameraA.z, 0, cameraA.z - sector.maxZ);
+      const primaryDistance = Math.hypot(dxA, dzA);
+      let nearestDistance = primaryDistance;
+      if (cameraB) {
+        const dxB = Math.max(sector.minX - cameraB.x, 0, cameraB.x - sector.maxX);
+        const dzB = Math.max(sector.minZ - cameraB.z, 0, cameraB.z - sector.maxZ);
+        nearestDistance = Math.min(nearestDistance, Math.hypot(dxB, dzB));
+      }
       const nextTier = chooseTerrainLodTier(nearestDistance, sector.currentTier);
       if (nextTier === sector.currentTier) continue;
       const previousMesh = sector.meshes[sector.currentTier];
