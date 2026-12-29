@@ -9,6 +9,7 @@ import type {
   KartPreset,
   RampDef,
   TrackBiome,
+  TerrainLandscapeStyle,
   TrackControlPoint,
   TrackDef,
   TrackPointSample,
@@ -73,6 +74,7 @@ export function buildTrackFromControlPoints(params: {
   name: string;
   subtitle: string;
   biome: TrackBiome;
+  landscapeStyle?: TerrainLandscapeStyle;
   defaultWeather?: WeatherMode;
   chaosLevel?: ChaosLevel;
   isCustom?: boolean;
@@ -204,6 +206,7 @@ export function buildTrackFromControlPoints(params: {
     name: params.name,
     subtitle: params.subtitle,
     biome: params.biome,
+    landscapeStyle: params.landscapeStyle,
     defaultWeather: params.defaultWeather ?? 'dynamic',
     chaosLevel,
     isCustom: params.isCustom,
@@ -243,6 +246,9 @@ export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
       chaosLevel === 'extreme' ? 'Caos Total' : chaosLevel === 'lively' ? 'Circuito Vivo' : 'Clásico'
     }${blueprint.authorName ? ` · por ${blueprint.authorName}` : ''}`,
     biome: blueprint.biome,
+    landscapeStyle: isNight
+      ? (chaosLevel === 'extreme' ? 'crater-ridges' : 'misty-highlands')
+      : (chaosLevel === 'extreme' ? 'coastal-cliffs' : 'green-meadow'),
     defaultWeather: blueprint.weather ?? 'dynamic',
     chaosLevel,
     isCustom: true,
@@ -376,6 +382,7 @@ export function sampleTrackAtS(track: TrackDef, sInput: number): TrackPointSampl
 export const TRACKS: TrackDef[] = [
   buildTrackFromControlPoints({
     id: 'pista-naranja',
+    landscapeStyle: 'coastal-river-valley',
     name: 'Pista Naranja Gigante',
     subtitle: 'Costa soleada, ciudad, río y clima cambiante',
     biome: 'coastal_day',
@@ -422,6 +429,7 @@ export const TRACKS: TrackDef[] = [
   }),
   buildTrackFromControlPoints({
     id: 'rampa-estelar',
+    landscapeStyle: 'starry-highlands',
     name: 'Rampa Estelar',
     subtitle: 'Constelaciones, niebla mística y grandes saltos',
     biome: 'starry_night',
@@ -468,6 +476,7 @@ export const TRACKS: TrackDef[] = [
   }),
   buildTrackFromControlPoints({
     id: 'tormenta-costera',
+    landscapeStyle: 'coastal-cliffs',
     name: 'Tormenta Costera',
     subtitle: 'Lluvia intensa, asfalto brillante y curvas peraltadas',
     biome: 'coastal_day',
@@ -511,6 +520,7 @@ export const TRACKS: TrackDef[] = [
   }),
   buildTrackFromControlPoints({
     id: 'caos-espiral',
+    landscapeStyle: 'crater-ridges',
     name: 'Caos Espiral',
     subtitle: 'Clima veloz, saltos extremos y obstáculos de rebote',
     biome: 'starry_night',
@@ -558,6 +568,7 @@ export const TRACKS: TrackDef[] = [
   }),
   buildTrackFromControlPoints({
     id: 'circuito-relampago',
+    landscapeStyle: 'green-meadow',
     name: 'Circuito Relámpago',
     subtitle: 'Pista corta de alta velocidad ideal para duelos rápidos',
     biome: 'coastal_day',
@@ -596,6 +607,7 @@ export const TRACKS: TrackDef[] = [
   }),
   buildTrackFromControlPoints({
     id: 'nebulosa-bruma',
+    landscapeStyle: 'misty-highlands',
     name: 'Nebulosa Bruma',
     subtitle: 'Montaña nocturna entre niebla espesa y turbos encadenados',
     biome: 'starry_night',
