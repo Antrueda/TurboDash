@@ -1212,6 +1212,8 @@ export function buildTrackAndEnvironment(
   deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3));
   deckGeo.setAttribute('normal', new THREE.Float32BufferAttribute(deckNormals, 3));
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUvs, 2));
+  // three.js samples aoMap from uv2; mirror the deck UVs for Poly Haven AO maps.
+  deckGeo.setAttribute('uv2', deckGeo.attributes.uv.clone());
   deckGeo.setIndex(deckIndices);
   deckGeo.computeVertexNormals();
 
@@ -1226,6 +1228,8 @@ export function buildTrackAndEnvironment(
     map: trackSet.map,
     normalMap: trackSet.normalMap,
     roughnessMap: trackSet.roughnessMap,
+    aoMap: trackSet.aoMap,
+    aoMapIntensity: trackSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(trackSet.normalScale, trackSet.normalScale),
     color: 0xffffff,
     roughness: 1,
