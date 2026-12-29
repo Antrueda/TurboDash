@@ -281,10 +281,56 @@ export function buildTrackFromControlPoints(params: {
   };
 }
 
+const VALID_TRACK_BIOMES: readonly TrackBiome[] = [
+  'coastal_day', 'starry_night', 'volcanic_dusk', 'alpine_snow', 'tropical_dawn',
+];
+const VALID_ROUTE_STYLES: readonly TrackRouteStyle[] = [
+  'classic', 'mountain', 'spiral', 'underground', 'hybrid',
+];
+const VALID_LANDSCAPES: readonly TerrainLandscapeStyle[] = [
+  'coastal-river-valley', 'coastal-cliffs', 'green-meadow', 'starry-highlands',
+  'crater-ridges', 'misty-highlands', 'volcanic-caldera', 'alpine-snowfields',
+  'tropical-jungle',
+];
+
+function finiteFractions(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is number =>
+        typeof entry === 'number' && Number.isFinite(entry) && entry >= 0 && entry <= 1,
+      )
+    : [];
+}
+
+function isValidControlPoint(value: unknown): value is TrackControlPoint {
+  if (!value || typeof value !== 'object') return false;
+  const point = value as TrackControlPoint;
+  return Array.isArray(point.pos) &&
+    point.pos.length === 3 &&
+    point.pos.every((coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate)) &&
+    typeof point.bankDeg === 'number' &&
+    Number.isFinite(point.bankDeg);
+}
+
 export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
-  const chaosLevel: ChaosLevel = blueprint.chaosLevel ?? 'calm';
-  const safePoints =
-    blueprint.points.length >= 6 ? blueprint.points : CUSTOM_TRACK_TEMPLATES[0].blueprint.points;
+  // Browser storage and shared-track payloads can outlive the schema that
+  // created them. Normalize optional/legacy fields before building geometry.
+  const raw = blueprint as CustomTrackBlueprint;
+  const biome: TrackBiome = VALID_TRACK_BIOMES.includes(raw?.biome) ? raw.biome : 'coastal_day';
+  const chaosLevel: ChaosLevel =
+    raw?.chaosLevel === 'lively' || raw?.chaosLevel === 'extreme' ? raw.chaosLevel : 'calm';
+  const routeStyle: TrackRouteStyle = VALID_ROUTE_STYLES.includes(raw?.routeStyle as TrackRouteStyle)
+    ? raw.routeStyle as TrackRouteStyle
+    : 'classic';
+  const landscapeStyle = VALID_LANDSCAPES.includes(raw?.landscapeStyle as TerrainLandscapeStyle)
+    ? raw.landscapeStyle as TerrainLandscapeStyle
+    : undefined;
+  const safePoints = Array.isArray(raw?.points)
+    ? raw.points.filter(isValidControlPoint)
+    : [];
+  const pointsToBuild =
+    safePoints.length >= 6 ? safePoints : CUSTOM_TRACK_TEMPLATES[0].blueprint.points;
+  const boostFractions = finiteFractions(raw?.boostFractions);
+  const rampFractions = finiteFractions(raw?.rampFractions);
 
   const clusterFracs =
     chaosLevel === 'extreme'
@@ -302,57 +348,57 @@ export function buildCustomTrack(blueprint: CustomTrackBlueprint): TrackDef {
   }> = {
     coastal_day: {
       subtitle: 'Costa',
-      landscapeStyle: blueprint.landscapeStyle ??
+      landscapeStyle: landscapeStyle ??
         (chaosLevel === 'extreme' ? 'coastal-cliffs' : 'green-meadow'),
       skyColor: '#cdeeff', fogColor: '#d9f2ff', accentHex: '#ff5a00',
     },
     starry_night: {
       subtitle: 'Nocturno',
-      landscapeStyle: blueprint.landscapeStyle ??
+      landscapeStyle: landscapeStyle ??
         (chaosLevel === 'extreme' ? 'crater-ridges' : 'misty-highlands'),
       skyColor: '#060a1d', fogColor: '#0b1230', accentHex: '#38bdf8',
     },
     volcanic_dusk: {
       subtitle: 'Volcánico',
-      landscapeStyle: blueprint.landscapeStyle ?? 'volcanic-caldera',
+      landscapeStyle: landscapeStyle ?? 'volcanic-caldera',
       skyColor: '#2b1827', fogColor: '#572c37', accentHex: '#fb923c',
     },
     alpine_snow: {
       subtitle: 'Alpino',
-      landscapeStyle: blueprint.landscapeStyle ?? 'alpine-snowfields',
+      landscapeStyle: landscapeStyle ?? 'alpine-snowfields',
       skyColor: '#b9d8e9', fogColor: '#dbeaf2', accentHex: '#38bdf8',
     },
     tropical_dawn: {
       subtitle: 'Tropical',
-      landscapeStyle: blueprint.landscapeStyle ?? 'tropical-jungle',
+      landscapeStyle: landscapeStyle ?? 'tropical-jungle',
       skyColor: '#91d8c2', fogColor: '#c3ead3', accentHex: '#10b981',
     },
   };
-  const visuals = biomeVisuals[blueprint.biome] ?? biomeVisuals.coastal_day;
-  const routeStyle: TrackRouteStyle = blueprint.routeStyle ?? 'classic';
+  const visuals = biomeVisuals[biome] ?? biomeVisuals.coastal_day;
+  
 
   return buildTrackFromControlPoints({
     id: blueprint.id,
-    name: blueprint.name.trim() || 'Mi Circuito Turbo',
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : 'Mi Circuito Turbo',
     subtitle: `${visuals.subtitle} · ${routeStyle === 'underground' ? 'Subterráneo' : routeStyle === 'spiral' ? 'Espiral' : routeStyle === 'mountain' ? 'Montaña' : routeStyle === 'hybrid' ? 'Ruta mixta' : 'Clásico'} · ${chaosLevel === 'extreme' ? 'Caos Total' : chaosLevel === 'lively' ? 'Circuito Vivo' : 'Clásico'}${blueprint.authorName ? ` · por ${blueprint.authorName}` : ''}`,
-    biome: blueprint.biome,
+    biome,
     landscapeStyle: visuals.landscapeStyle,
     routeStyle,
-    tunnelFractions: blueprint.tunnelFractions ?? [],
-    jumpFractions: blueprint.jumpFractions ?? [],
+    tunnelFractions: finiteFractions(raw.tunnelFractions),
+    jumpFractions: finiteFractions(raw.jumpFractions),
     defaultWeather: blueprint.weather ?? 'dynamic',
     chaosLevel,
     isCustom: true,
-    authorName: blueprint.authorName,
-    shareCode: blueprint.shareCode,
+    authorName: typeof raw.authorName === 'string' ? raw.authorName.slice(0, 24) : undefined,
+    shareCode: typeof raw.shareCode === 'string' ? raw.shareCode.slice(0, 16) : undefined,
     totalLaps: 3,
     halfWidth: 8.5,
-    points: safePoints,
-    boostFractions: blueprint.boostFractions.map((t, idx) => ({
+    points: pointsToBuild,
+    boostFractions: boostFractions.map((t, idx) => ({
       t,
       lateral: idx % 2 === 0 ? 0 : 1.6,
     })),
-    rampFractions: blueprint.rampFractions.map((t) => ({
+    rampFractions: rampFractions.map((t) => ({
       t,
       lateral: 0,
       height: chaosLevel === 'extreme' ? 1.85 : 1.65,
