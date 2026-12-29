@@ -4,7 +4,8 @@ export const RIVER_WATER_HALF_WIDTH = 8.5;
 export const RIVER_BANK_HALF_WIDTH = 26;
 export const RIVER_TERRAIN_BANK_HALF_WIDTH = 52;
 export const RIVER_BED_TARGET_Y = -0.56;
-export const RIVER_WATER_LEVEL = 0.085;
+export const COASTAL_WATER_LEVEL = 0.085;
+export const RIVER_WATER_LEVEL = COASTAL_WATER_LEVEL;
 
 export interface RiverPathPoint {
   x: number;
