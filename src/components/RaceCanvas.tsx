@@ -1444,13 +1444,14 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         if (trackScene.waterMaterial) {
           const waterMap = trackScene.waterMaterial.map;
           if (waterMap) {
-            waterMap.offset.x = (waterMap.offset.x + dt * 0.08) % 1;
-            waterMap.offset.y = (waterMap.offset.y + dt * 0.05) % 1;
+            // Flow mostly along the river tube instead of diagonally across it.
+            waterMap.offset.x = (waterMap.offset.x + dt * 0.006) % 1;
+            waterMap.offset.y = (waterMap.offset.y + dt * 0.024) % 1;
           }
           const waterNormalMap = trackScene.waterMaterial.normalMap;
           if (waterNormalMap) {
-            waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.06) % 1;
-            waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.045) % 1;
+            waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.01) % 1;
+            waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.032) % 1;
           }
         }
         if (trackScene.coastalWater) {
