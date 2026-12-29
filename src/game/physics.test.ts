@@ -6,6 +6,7 @@ import {
   getKartSurfaceResponse,
   getKartVisualTiltTarget,
   getSpeedSteeringMultiplier,
+  restoreKartAtLastSafePoint,
   sampleKartSurface,
   stepRaceSimulation,
   triggerKartItem,
@@ -791,4 +792,89 @@ test('boost momentum is reduced gradually when the kart enters deep water', () =
   );
 
   assert.ok(player.speed > 26, `Expected off-road boost momentum to bleed gradually, got ${player.speed}`);
+});
+
+
+test('Recovery returns an off-track kart to its safe checkpoint with a temporary acceleration penalty', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.lastSafeS = 74;
+  player.lastSafeLateral = 1.2;
+  player.s = 118;
+  player.lateral = track.halfWidth + 4;
+  player.surfaceType = 'grass';
+  player.speed = 28;
+
+  const events = stepRaceSimulation(
+    state,
+    { ...IDLE_INPUT, recoverPressed: true },
+    DEFAULT_ACCESSIBILITY,
+    0.04,
+  );
+
+  assert.equal(events.playerRecovered, true);
+  assert.ok(Math.abs(player.s - 70.5) < 3, 'Kart should return just behind the safe checkpoint');
+  assert.ok(Math.abs(player.lateral) < track.halfWidth - 1.15);
+  assert.ok(player.recoveryPenaltyTimer > 3);
+  assert.ok(player.speed < 10, 'Recovery should impose a clear restart speed loss');
+  assert.equal(player.surfaceType, 'track');
+});
+
+test('Recovery helper clears airborne and drift states without granting a turbo shortcut', () => {
+  const track = TRACKS[0];
+  const state = createInitialRaceState(track, 0);
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.lastSafeS = 95;
+  player.lastSafeLateral = -2;
+  player.speed = 42;
+  player.airborne = true;
+  player.jumpY = 4;
+  player.jumpVy = 8;
+  player.driftDir = 1;
+  player.driftCharge = 1.8;
+  player.boostTimer = 0.7;
+
+  restoreKartAtLastSafePoint(player, track);
+
+  assert.equal(player.airborne, false);
+  assert.equal(player.jumpY, 0);
+  assert.equal(player.jumpVy, 0);
+  assert.equal(player.driftDir, 0);
+  assert.equal(player.driftCharge, 0);
+  assert.equal(player.boostTimer, 0);
+  assert.ok(player.speed <= 6);
+  assert.ok(player.recoveryPenaltyTimer >= 3.2);
+});
+
+test('Missing a mandatory jump gap triggers automatic recovery with a stronger penalty', () => {
+  const blueprint = generateRandomTrackBlueprint({
+    seed: 9182,
+    lengthPreset: 'long',
+    biome: 'alpine_snow',
+    routeStyle: 'underground',
+    chaosLevel: 'calm',
+  });
+  const track = buildCustomTrack({ ...blueprint, jumpFractions: [0.42] });
+  const gate = track.jumpGates![0];
+  assert.ok(track.ramps.some((ramp) => ramp.id === `${gate.id}-takeoff`));
+
+  const state = createInitialRaceState(track, 0);
+  state.countdown = 0;
+  const player = state.karts.find((kart) => kart.playerSlot === 0)!;
+  player.s = gate.s - 0.7;
+  player.lastSafeS = gate.s - 28;
+  player.lastSafeLateral = 0;
+  player.speed = 32;
+  player.airborne = false;
+  player.jumpY = 0;
+  player.jumpVy = 0;
+
+  const events = stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 0.05);
+
+  assert.equal(events.playerMissedJump, true);
+  assert.equal(events.playerRecovered, true);
+  assert.ok(player.recoveryPenaltyTimer > 3.5);
+  assert.ok(Math.abs(player.s - (gate.s - 31.5)) < 4);
 });
