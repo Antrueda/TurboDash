@@ -11,7 +11,13 @@ import {
 } from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
-import { chooseTerrainLodTier, getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight, type TerrainLodTier } from './terrain';
+import {
+  chooseTerrainLodTier,
+  getTerrainLodSegments,
+  getTerrainSurfaceBlend,
+  sampleTrackAwareTerrainHeight,
+  type TerrainLodTier,
+} from './terrain';
 import { TrackDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
@@ -582,8 +588,11 @@ function buildBiomeScenery(
   const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
   const waterCausticsControllers: WaterCausticsController[] = [];
 
-  // A single meandering channel starts beyond the western terrain edge and
-  // widens into the coastal sea. Its footprint also shapes the terrain below.
+  const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
+  const hasRiverChannel = landscapeStyle === 'coastal-river-valley';
+
+  // The river is a defining feature of Pista Naranja, not a generic prop
+  // repeated across every coastal and night circuit.
   const riverCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-170, 0, -76),
     new THREE.Vector3(-150, 0, -66),
@@ -594,15 +603,18 @@ function buildBiomeScenery(
     new THREE.Vector3(150, 0, 110),
     new THREE.Vector3(225, 0, 145),
   ]);
-  const riverPathSamples = riverCurve.getSpacedPoints(128);
-  const terrainProtectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
+  const riverPathSamples = hasRiverChannel ? riverCurve.getSpacedPoints(128) : [];
+  const terrainOptions = {
+    isNight,
+    landscapeStyle,
+    trackSamples: samples,
+    trackHalfWidth: track.halfWidth,
+  };
   const baseTerrainHeightAt = (x: number, z: number): number =>
-    samplePerimeterTerrainHeight(x, z, { isNight, protectedRadius: terrainProtectedRadius });
+    sampleTrackAwareTerrainHeight(x, z, terrainOptions);
   const terrainHeightAt = (x: number, z: number): number => {
-    const baseHeight = samplePerimeterTerrainHeight(x, z, {
-      isNight,
-      protectedRadius: terrainProtectedRadius,
-    });
+    const baseHeight = sampleTrackAwareTerrainHeight(x, z, terrainOptions);
+    if (!hasRiverChannel) return baseHeight;
     const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
     return getRiverChannelTerrainHeight(baseHeight, x, riverDistance, isNight);
   };
@@ -643,15 +655,76 @@ function buildBiomeScenery(
   const sectorCount = 4;
   const sectorSize = terrainSize / sectorCount;
   const sectorHalf = sectorSize * 0.5;
+  const terrainRockSet = getSurfaceMaps('rock', track.biome, pbrOpts);
+  const terrainBankSet = getSurfaceMaps('sand', track.biome, pbrOpts);
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainSet.map,
     normalMap: terrainSet.normalMap,
     roughnessMap: terrainSet.roughnessMap,
+    aoMap: terrainSet.aoMap,
+    aoMapIntensity: terrainSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(terrainSet.normalScale, terrainSet.normalScale),
     color: 0xffffff,
     roughness: 1,
     metalness: 0,
   });
+
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTerrainRockMap = { value: terrainRockSet.map };
+    shader.uniforms.uTerrainBankMap = { value: terrainBankSet.map };
+    shader.uniforms.uTerrainRockRoughness = { value: terrainRockSet.roughnessMap };
+    shader.uniforms.uTerrainBankRoughness = { value: terrainBankSet.roughnessMap };
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+attribute vec2 terrainBlend;
+varying vec2 vTurboTerrainBlend;
+varying vec3 vTurboTerrainWorldPosition;
+varying vec3 vTurboTerrainWorldNormal;`,
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+vTurboTerrainBlend = terrainBlend;
+vTurboTerrainWorldPosition = worldPosition.xyz;
+vTurboTerrainWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform sampler2D uTerrainRockMap;
+uniform sampler2D uTerrainBankMap;
+uniform sampler2D uTerrainRockRoughness;
+uniform sampler2D uTerrainBankRoughness;
+varying vec2 vTurboTerrainBlend;
+varying vec3 vTurboTerrainWorldPosition;
+varying vec3 vTurboTerrainWorldNormal;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+vec2 turboTerrainUv = vTurboTerrainWorldPosition.xz * 0.038;
+vec3 turboRockColor = pow( texture2D( uTerrainRockMap, turboTerrainUv ).rgb, vec3( 2.2 ) );
+vec3 turboBankColor = pow( texture2D( uTerrainBankMap, turboTerrainUv * 0.72 ).rgb, vec3( 2.2 ) );
+float turboSteepness = 1.0 - clamp( vTurboTerrainWorldNormal.y, 0.0, 1.0 );
+float turboRockMask = max( vTurboTerrainBlend.x, smoothstep( 0.24, 0.58, turboSteepness ) * 0.82 );
+float turboBankMask = vTurboTerrainBlend.y * 0.78;
+diffuseColor.rgb = mix( diffuseColor.rgb, turboRockColor, clamp( turboRockMask, 0.0, 0.82 ) );
+diffuseColor.rgb = mix( diffuseColor.rgb, turboBankColor, clamp( turboBankMask, 0.0, 0.78 ) );`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+float turboRockRoughness = texture2D( uTerrainRockRoughness, turboTerrainUv ).g;
+float turboBankRoughness = texture2D( uTerrainBankRoughness, turboTerrainUv * 0.72 ).g;
+float turboSurfaceBlend = clamp( max( turboRockMask, turboBankMask ), 0.0, 0.9 );
+roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughness, turboBankMask ), turboSurfaceBlend );`,
+    );
+  };
+  terrainMat.customProgramCacheKey = () => 'turbodash-terrain-layers-v1';
+  terrainMat.needsUpdate = true;
 
   interface TerrainSectorRuntime {
     minX: number;
@@ -673,6 +746,7 @@ function buildBiomeScenery(
     const geometry = new THREE.BufferGeometry();
     const positions: number[] = [];
     const uvs: number[] = [];
+    const terrainBlends: number[] = [];
     const indices: number[] = [];
     const rowSize = segments + 1;
     const skirtDepth = 8;
@@ -685,6 +759,7 @@ function buildBiomeScenery(
         (worldX + terrainSize * 0.5) / terrainSize,
         (terrainSize * 0.5 - worldZ) / terrainSize,
       );
+      terrainBlends.push(0, 0);
       return index;
     };
 
@@ -719,6 +794,7 @@ function buildBiomeScenery(
         const upper = positions.length / 3;
         positions.push(positions[source], positions[source + 1], positions[source + 2]);
         uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        terrainBlends.push(terrainBlends[topIndex * 2], terrainBlends[topIndex * 2 + 1]);
         return upper;
       });
       const lowerIndices = upperIndices.map((upperIndex) => {
@@ -727,6 +803,7 @@ function buildBiomeScenery(
         const lower = positions.length / 3;
         positions.push(positions[source], positions[source + 1] - skirtDepth, positions[source + 2]);
         uvs.push(uvs[uvSource], uvs[uvSource + 1]);
+        terrainBlends.push(terrainBlends[upperIndex * 2], terrainBlends[upperIndex * 2 + 1]);
         return lower;
       });
       for (let i = 0; i < edgeIndices.length - 1; i++) {
@@ -747,11 +824,12 @@ function buildBiomeScenery(
 
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('uv2', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
 
-    // Calculate top normals from the same world-space height field on every
-    // sector so LOD boundaries do not produce different lighting gradients.
+    // The same finite differences drive both smooth normals and material
+    // masks, keeping rock and damp-soil transitions consistent across LODs.
     const normalValues = geometry.attributes.normal;
     const normalStep = 1.5;
     const normal = new THREE.Vector3();
@@ -764,10 +842,20 @@ function buildBiomeScenery(
         const north = terrainHeightAt(worldX, worldZ - normalStep);
         const south = terrainHeightAt(worldX, worldZ + normalStep);
         normal.set(left - right, normalStep * 2, north - south).normalize();
-        normalValues.setXYZ(zIndex * rowSize + xIndex, normal.x, normal.y, normal.z);
+        const vertexIndex = zIndex * rowSize + xIndex;
+        normalValues.setXYZ(vertexIndex, normal.x, normal.y, normal.z);
+
+        const slope = Math.hypot(right - left, south - north) / (normalStep * 2);
+        const riverDistance = hasRiverChannel
+          ? getDistanceToRiverPath(worldX, worldZ, riverPathSamples)
+          : Infinity;
+        const blend = getTerrainSurfaceBlend(slope, riverDistance, hasRiverChannel);
+        terrainBlends[vertexIndex * 2] = blend.rock;
+        terrainBlends[vertexIndex * 2 + 1] = blend.dampBank;
       }
     }
     normalValues.needsUpdate = true;
+    geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(terrainBlends, 2));
     geometry.computeBoundingSphere();
     return geometry;
   };
@@ -780,21 +868,14 @@ function buildBiomeScenery(
       const maxX = centerX + sectorHalf;
       const minZ = centerZ - sectorHalf;
       const maxZ = centerZ + sectorHalf;
-      const maxRadius = Math.max(
-        Math.hypot(minX, minZ),
-        Math.hypot(minX, maxZ),
-        Math.hypot(maxX, minZ),
-        Math.hypot(maxX, maxZ),
-      );
-      const hasRiverChannel = riverPathSamples.some((point) => {
+      const sectorHasRiverChannel = hasRiverChannel && riverPathSamples.some((point) => {
         const dx = Math.max(minX - point.x, 0, point.x - maxX);
         const dz = Math.max(minZ - point.z, 0, point.z - maxZ);
         return Math.hypot(dx, dz) <= RIVER_TERRAIN_BANK_HALF_WIDTH + 4;
       });
-      const flat = maxRadius <= protectedRadius && !hasRiverChannel;
-      const initialTier: TerrainLodTier = flat ? 'low' : 'medium';
       const meshes: Partial<Record<TerrainLodTier, THREE.Mesh>> = {};
-      const tiers: TerrainLodTier[] = flat ? ['low'] : ['high', 'medium', 'low'];
+      const initialTier: TerrainLodTier = 'medium';
+      const tiers: TerrainLodTier[] = ['high', 'medium', 'low'];
 
       for (const tier of tiers) {
         const geometry = buildTerrainSector(centerX, centerZ, getTerrainLodSegments(tier, isSoftwareGl));
@@ -807,7 +888,7 @@ function buildBiomeScenery(
         disposables.push(geometry);
       }
 
-      terrainSectors.push({ minX, maxX, minZ, maxZ, flat, hasRiverChannel, currentTier: initialTier, meshes });
+      terrainSectors.push({ minX, maxX, minZ, maxZ, flat: false, hasRiverChannel: sectorHasRiverChannel, currentTier: initialTier, meshes });
     }
   }
   disposables.push(terrainMat);
@@ -816,7 +897,6 @@ function buildBiomeScenery(
     const cameraA = camera.position;
     const cameraB = secondaryCamera?.position;
     for (const sector of terrainSectors) {
-      if (sector.flat) continue;
       const dxA = Math.max(sector.minX - cameraA.x, 0, cameraA.x - sector.maxX);
       const dzA = Math.max(sector.minZ - cameraA.z, 0, cameraA.z - sector.maxZ);
       const primaryDistance = Math.hypot(dxA, dzA);
@@ -843,49 +923,10 @@ function buildBiomeScenery(
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
   const waterSet = getWaterMaps(track.biome, pbrOpts);
 
-  // Build a shallow, terrain-integrated river channel with a true water ribbon.
-  const riverBedSet = getSurfaceMaps('sand', track.biome, pbrOpts);
-  const riverBedMap = riverBedSet.map.clone();
-  const riverBedNormalMap = riverBedSet.normalMap.clone();
-  const riverBedRoughnessMap = riverBedSet.roughnessMap.clone();
-  riverBedMap.repeat.set(1, 1);
-  riverBedNormalMap.repeat.set(1, 1);
-  riverBedRoughnessMap.repeat.set(1, 1);
-
-  const riverBedGeo = buildRiverBedGeometry(
-    riverCurve,
-    baseTerrainHeightAt,
-    isSoftwareGl ? 112 : 160,
-    isNight,
-  );
-  const riverBedMat = new THREE.MeshStandardMaterial({
-    map: riverBedMap,
-    normalMap: riverBedNormalMap,
-    roughnessMap: riverBedRoughnessMap,
-    normalScale: new THREE.Vector2(0.75, 0.75),
-    color: isNight ? '#6b88a2' : '#d3c18c',
-    roughness: 0.96,
-    metalness: 0,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.96,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const riverBedMesh = new THREE.Mesh(riverBedGeo, riverBedMat);
-  riverBedMesh.renderOrder = 1;
-  riverBedMesh.receiveShadow = true;
-  group.add(riverBedMesh);
-  disposables.push(riverBedGeo, riverBedMap, riverBedNormalMap, riverBedRoughnessMap, riverBedMat);
-
-  // The river water is a narrow, horizontal ribbon with a tapered source and
-  // a widened mouth that fades under the sea plane.
-  // Match the coastal Water shader's base blue and normal map. The river
-  // keeps a lightweight PBR material because its curved ribbon does not need
-  // a second planar-reflection render target.
+  // Keep a lightweight PBR water material for the coastal fallback; the
+  // curved river geometry is only present on the coastal-river-valley track.
   const riverNormalMap = waterSet.normalMap.clone();
   riverNormalMap.repeat.set(1, 1);
-
   const waterMat = new THREE.MeshStandardMaterial({
     normalMap: riverNormalMap,
     normalScale: new THREE.Vector2(0.28, 0.28),
@@ -900,16 +941,54 @@ function buildBiomeScenery(
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const riverGeo = buildRiverSurfaceGeometry(
-    riverCurve,
-    isSoftwareGl ? 112 : 160,
-    isNight,
-  );
-  const riverMesh = new THREE.Mesh(riverGeo, waterMat);
-  riverMesh.renderOrder = 2;
-  riverMesh.receiveShadow = true;
-  group.add(riverMesh);
-  disposables.push(riverGeo, riverNormalMap, waterMat);
+
+  if (hasRiverChannel) {
+    const riverBedSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+    const riverBedMap = riverBedSet.map.clone();
+    const riverBedNormalMap = riverBedSet.normalMap.clone();
+    const riverBedRoughnessMap = riverBedSet.roughnessMap.clone();
+    riverBedMap.repeat.set(1, 1);
+    riverBedNormalMap.repeat.set(1, 1);
+    riverBedRoughnessMap.repeat.set(1, 1);
+
+    const riverBedGeo = buildRiverBedGeometry(
+      riverCurve,
+      baseTerrainHeightAt,
+      isSoftwareGl ? 144 : 208,
+      isNight,
+    );
+    const riverBedMat = new THREE.MeshStandardMaterial({
+      map: riverBedMap,
+      normalMap: riverBedNormalMap,
+      roughnessMap: riverBedRoughnessMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      color: isNight ? '#6b88a2' : '#d3c18c',
+      roughness: 0.96,
+      metalness: 0,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const riverBedMesh = new THREE.Mesh(riverBedGeo, riverBedMat);
+    riverBedMesh.renderOrder = 1;
+    riverBedMesh.receiveShadow = true;
+    group.add(riverBedMesh);
+    disposables.push(riverBedGeo, riverBedMap, riverBedNormalMap, riverBedRoughnessMap, riverBedMat);
+
+    const riverGeo = buildRiverSurfaceGeometry(
+      riverCurve,
+      isSoftwareGl ? 144 : 208,
+      isNight,
+    );
+    const riverMesh = new THREE.Mesh(riverGeo, waterMat);
+    riverMesh.renderOrder = 2;
+    riverMesh.receiveShadow = true;
+    group.add(riverMesh);
+    disposables.push(riverGeo);
+  }
+  disposables.push(riverNormalMap, waterMat);
 
   let coastalWater: Water | null = null;
   if (!isNight) {
@@ -2125,7 +2204,7 @@ export function buildTrackAndEnvironment(
     guideArrowsGroup,
     boostMaterials,
     hazardMeshes,
-    waterMaterial,
+    waterMaterial: hasRiverChannel ? waterMat : null,
     coastalWater,
     ferrisWheel,
     deckMat,
