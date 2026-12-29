@@ -1,6 +1,6 @@
 # Optional PBR texture overrides
 
-The renderer has procedural fallbacks. Dropping an optional texture in one of the biome folders replaces only that channel; no binary texture is required for the game to run.
+The renderer has procedural fallbacks for five biomes: coastal day, starry night, volcanic dusk, alpine snow and tropical dawn. Dropping an optional texture in one of the biome folders replaces only that channel; no binary texture is required for the game to run.
 
 ## Recommended source: Poly Haven
 
@@ -24,6 +24,9 @@ Supported folders:
 
 - `src/assets/textures/coastal_day/`
 - `src/assets/textures/starry_night/`
+- `src/assets/textures/volcanic_dusk/`
+- `src/assets/textures/alpine_snow/`
+- `src/assets/textures/tropical_dawn/`
 
 Supported image extensions: `.webp`, `.png`, `.jpg`, `.jpeg`.
 
