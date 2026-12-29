@@ -170,6 +170,7 @@ export default function App() {
   const [raceRunId, setRaceRunId] = useState<number>(1);
   const [accessibility, setAccessibility] = useState<AccessibilitySettings>(loadAccessibility);
   const [muted, setMuted] = useState<boolean>(false);
+  const [freeCameraMode, setFreeCameraMode] = useState<boolean>(false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
 
   // Online multiplayer state
@@ -713,6 +714,7 @@ export default function App() {
   }, [clearInputs]);
 
   const restartRace = useCallback(() => {
+    setFreeCameraMode(false);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -732,6 +734,7 @@ export default function App() {
   }, [clearInputs, playMode, isOnlineHost]);
 
   const pauseRace = useCallback(() => {
+    setFreeCameraMode(false);
     clearInputs();
     arcadeAudio.stopEngine();
     document.body.dataset.state = 'paused';
@@ -739,6 +742,7 @@ export default function App() {
   }, [clearInputs]);
 
   const resumeRace = useCallback(() => {
+    setFreeCameraMode(false);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -748,6 +752,7 @@ export default function App() {
   }, [clearInputs]);
 
   const backToTitle = useCallback(() => {
+    setFreeCameraMode(false);
     clearInputs();
     arcadeAudio.stopEngine();
     if (playMode === 'online' && onlineRoomRef.current) {
@@ -767,6 +772,11 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const toggleFreeCameraMode = useCallback(() => {
+    clearInputs();
+    setFreeCameraMode((prev) => !prev);
+  }, [clearInputs]);
 
   const toggleCameraMode = useCallback(() => {
     setAccessibility((prev) => {
@@ -880,6 +890,26 @@ export default function App() {
           e.preventDefault();
           startRace();
         }
+        return;
+      }
+
+      if (freeCameraMode) {
+        if ((e.code === 'Escape' || e.code === 'KeyF') && !e.repeat) {
+          e.preventDefault();
+          setFreeCameraMode(false);
+          clearInputs();
+        } else if (
+          e.code.startsWith('Arrow') ||
+          ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(e.code)
+        ) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyF' && !e.repeat && phase === 'playing') {
+        e.preventDefault();
+        toggleFreeCameraMode();
         return;
       }
 
@@ -1003,6 +1033,8 @@ export default function App() {
     restartRace,
     toggleMute,
     toggleCameraMode,
+    toggleFreeCameraMode,
+    freeCameraMode,
     clearInputs,
   ]);
 
@@ -1021,6 +1053,7 @@ export default function App() {
         player2PresetIndex={player2PresetIndex}
         raceRunId={raceRunId}
         accessibility={accessibility}
+        freeCameraMode={freeCameraMode}
         inputRef={inputRef}
         input2Ref={input2Ref}
         onlineRoomRef={onlineRoomRef}
@@ -1101,12 +1134,14 @@ export default function App() {
           track={activeTrack}
           accessibility={accessibility}
           muted={muted}
+          freeCameraMode={freeCameraMode}
           inputRef={inputRef}
           input2Ref={input2Ref}
           onlineRoomCode={playMode === 'online' ? onlineRoom?.code ?? null : null}
           canRestart={playMode !== 'online' || isOnlineHost}
           onToggleMute={toggleMute}
           onToggleCamera={toggleCameraMode}
+          onToggleFreeCamera={toggleFreeCameraMode}
           onPause={pauseRace}
           onRestart={restartRace}
         />
