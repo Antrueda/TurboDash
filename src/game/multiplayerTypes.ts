@@ -2,6 +2,7 @@ import type {
   CustomTrackBlueprint,
   InputState,
   ItemType,
+  KartSurfaceType,
   KartPreset,
   SpeedClass,
   WeatherCondition,
@@ -70,6 +71,9 @@ export interface NetKartState {
   item: ItemType;
   itemCharges: number;
   boostCount: number;
+  surfaceType: KartSurfaceType;
+  waterDepth: number;
+  surfaceGroundY: number;
 }
 
 export interface OnlineRaceSnapshot {
