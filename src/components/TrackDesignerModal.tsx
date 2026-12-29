@@ -670,7 +670,7 @@ export const TrackDesignerModal: React.FC<TrackDesignerModalProps> = ({
             <input
               type="range"
               min={4}
-              max={22}
+              max={34}
               step={1}
               value={selectedPoint.pos[1]}
               onChange={(e) => updateSelectedHeight(Number(e.target.value))}
