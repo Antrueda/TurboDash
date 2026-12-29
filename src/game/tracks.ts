@@ -187,7 +187,8 @@ export function buildTrackFromControlPoints(params: {
       gapStartS: Math.max(0, s - 3.2),
       gapEndS: Math.min(totalLength - 1, s + 9.5),
       lateral: 0,
-      width: params.halfWidth * 1.8,
+      // The hole spans the whole track deck, so every legal racing line must trigger the gate.
+      width: params.halfWidth * 2.2,
     };
   });
   const mandatoryRamps: RampDef[] = jumpGates.map((gate) => ({
