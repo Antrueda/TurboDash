@@ -70,11 +70,16 @@ test('day and night biomes use stable but distinct terrain shapes', () => {
 
 test('terrain sectors use more geometry near the hill transition band', () => {
   assert.equal(getTerrainLodSegments(170, 250, 180), 24);
-  assert.equal(getTerrainLodSegments(300, 340, 135), 12);
+  assert.equal(getTerrainLodSegments(260, 340, 135), 12);
   assert.equal(getTerrainLodSegments(410, 460, 135), 6);
 });
 
 test('low-quality terrain sectors reduce geometry density', () => {
-  assert.equal(getTerrainLodSegments(170, 250, 180, undefined, true), 12);
-  assert.equal(getTerrainLodSegments(410, 460, 135, undefined, true), 4);
+  assert.equal(getTerrainLodSegments(170, 250, 180, true), 12);
+  assert.equal(getTerrainLodSegments(410, 460, 135, true), 4);
+});
+
+
+test('fully protected flat sectors use the lowest geometry tier', () => {
+  assert.equal(getTerrainLodSegments(80, 120, 135), 6);
 });
