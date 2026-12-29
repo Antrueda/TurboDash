@@ -841,6 +841,7 @@ async function startServer() {
             input: createEmptyInput(),
             pendingJump: false,
             pendingItem: false,
+            pendingRecovery: false,
             smartSteering: true,
             autoAccelerate: true,
             resumeToken: crypto.randomUUID(),
