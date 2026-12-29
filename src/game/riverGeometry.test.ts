@@ -25,6 +25,7 @@ test('river channel has a depressed bed and smooth outer banks', () => {
   assert.equal(getRiverChannelInfluence(0), 1);
   assert.ok(getRiverChannelInfluence(16) > 0);
   assert.ok(getRiverChannelInfluence(30) > 0);
+  assert.ok(getRiverChannelInfluence(50) > 0);
   assert.equal(getRiverChannelInfluence(60), 0);
   assert.equal(getRiverChannelTerrainHeight(0, 0, 0), RIVER_BED_TARGET_Y);
   assert.ok(getRiverChannelTerrainHeight(0, 0, 16) < 0);
@@ -70,6 +71,9 @@ test('river channel geometry builders return indexed buffer geometry', () => {
   assert.equal(bed.attributes.color.itemSize, 4);
   assert.ok(surface.index && surface.attributes.position.count > 0);
   assert.equal(surface.attributes.color.itemSize, 4);
+  assert.equal(surface.attributes.position.count, 17 * 9);
+  const waterColors = surface.attributes.color;
+  assert.ok(waterColors.getX(4) < waterColors.getX(0), 'The river centre should be darker than its shallow edges');
   const bedNormals = bed.attributes.normal;
   const surfaceNormals = surface.attributes.normal;
   assert.ok(bedNormals.getY(0) > 0.9);
@@ -83,6 +87,7 @@ test('river channel geometry builders return indexed buffer geometry', () => {
 test('river and coastal sea share a single surface elevation', () => {
   assert.equal(RIVER_WATER_LEVEL, COASTAL_WATER_LEVEL);
   assert.equal(COASTAL_WATER_LEVEL, 0.085);
+  assert.ok(RIVER_WATER_LEVEL - RIVER_BED_TARGET_Y > 2.3, 'The river bed should have a clearly visible depth');
 });
 
 test('river surface and sandy bed fade into the coastal sea', () => {
