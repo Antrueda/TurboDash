@@ -325,7 +325,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    // Cap render resolution slightly lower on touch devices to preserve frame
+    // pacing on high-DPI phones and tablets without changing desktop quality.
+    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+    const pixelRatioCap = isTouchDevice ? 1.5 : 2;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, pixelRatioCap),
+    );
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = isSoftwareGl ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap;
     renderer.domElement.style.display = 'block';
