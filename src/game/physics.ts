@@ -92,8 +92,9 @@ export function sampleKartSurface(
   worldX: number,
   worldZ: number,
   lateral: number,
+  safeHalfWidth = track.halfWidth - 1.15,
 ): KartSurfaceSample {
-  if (Math.abs(lateral) <= track.halfWidth + 1.0) {
+  if (Math.abs(lateral) <= safeHalfWidth) {
     return { type: 'track', depth: 0, groundY: 0 };
   }
 
@@ -953,7 +954,7 @@ export function stepRaceSimulation(
     const trackGroundY = updatedSample.y + updatedSample.ry * kart.lateral;
     const worldX = updatedSample.x + updatedSample.rx * kart.lateral;
     const worldZ = updatedSample.z + updatedSample.rz * kart.lateral;
-    const offroadSurface = sampleKartSurface(track, worldX, worldZ, kart.lateral);
+    const offroadSurface = sampleKartSurface(track, worldX, worldZ, kart.lateral, safeHalfWidth);
     const nextSurfaceType = offroadSurface.type;
     const nextGroundY = nextSurfaceType === 'track' ? trackGroundY : offroadSurface.groundY;
     const previousGroundY = previousSurfaceType === 'track' ? trackGroundY : kart.surfaceGroundY;
