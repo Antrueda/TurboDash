@@ -771,7 +771,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         scene.remove(trackScene.group);
         trackScene.dispose();
       }
-      trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl);
+      trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl, isTouchDevice);
       scene.add(trackScene.group);
       // Lower sun / moon angles create readable long shadows and stronger surface relief.
       // Keep the shadow camera centred on the course origin for both biomes.
@@ -1452,6 +1452,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             waterNormalMap.offset.x = (waterNormalMap.offset.x + dt * 0.06) % 1;
             waterNormalMap.offset.y = (waterNormalMap.offset.y + dt * 0.045) % 1;
           }
+        }
+        if (trackScene.coastalWater) {
+          const waterShader = trackScene.coastalWater.material as THREE.ShaderMaterial;
+          const timeUniform = waterShader.uniforms.time;
+          if (timeUniform) timeUniform.value += dt * 0.22;
         }
         if (trackScene.ferrisWheel) {
           trackScene.ferrisWheel.rotation.x += dt * 0.25;
