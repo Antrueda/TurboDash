@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
-import { getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight } from './terrain';
+import { chooseTerrainLodTier, getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight, type TerrainLodTier } from './terrain';
 import { TrackDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
@@ -19,6 +19,7 @@ export interface TrackSceneObjects {
   starMat: THREE.PointsMaterial | null;
   beamMat: THREE.MeshBasicMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
+  updateTerrainLod: (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => void;
   dispose: () => void;
 }
 
@@ -557,6 +558,7 @@ function buildBiomeScenery(
   starMat: THREE.PointsMaterial | null;
   beamMat: THREE.MeshBasicMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
+  updateTerrainLod: (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => void;
 } {
   const isNight = track.biome === 'starry_night';
   const samples = track.samples;
@@ -591,8 +593,9 @@ function buildBiomeScenery(
     sunMat = daySky.sunMat;
   }
 
-  // 1. Sectorized procedural terrain with distance-based geometry LOD.
-  // All sectors sample the same world-space height field and texture UV space.
+  // 1. Camera-adaptive terrain sectors. Each sector keeps high/medium/low
+  // geometry variants; the nearest camera chooses which one is rendered.
+  // During local split-screen both cameras contribute to the nearest distance.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
   const protectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
   const terrainSize = 580;
@@ -609,6 +612,17 @@ function buildBiomeScenery(
     metalness: 0,
   });
 
+  interface TerrainSectorRuntime {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    flat: boolean;
+    currentTier: TerrainLodTier;
+    meshes: Partial<Record<TerrainLodTier, THREE.Mesh>>;
+  }
+  const terrainSectors: TerrainSectorRuntime[] = [];
+
   const buildTerrainSector = (
     centerX: number,
     centerZ: number,
@@ -620,12 +634,16 @@ function buildBiomeScenery(
     const indices: number[] = [];
     const rowSize = segments + 1;
     const skirtDepth = 8;
+    const topVertexCount = rowSize * rowSize;
 
     const addVertex = (worldX: number, worldZ: number, y: number): number => {
       const index = positions.length / 3;
       positions.push(worldX - centerX, y, worldZ - centerZ);
       // Preserve one continuous texture scale across sector boundaries.
-      uvs.push((worldX + terrainSize * 0.5) / terrainSize, (terrainSize * 0.5 - worldZ) / terrainSize);
+      uvs.push(
+        (worldX + terrainSize * 0.5) / terrainSize,
+        (terrainSize * 0.5 - worldZ) / terrainSize,
+      );
       return index;
     };
 
@@ -670,7 +688,7 @@ function buildBiomeScenery(
       }
     };
 
-    // Short terrain skirts hide tiny cracks where adjacent LOD grids meet.
+    // Skirts mask small interpolation gaps between adjacent LOD resolutions.
     addSkirt(Array.from({ length: rowSize }, (_, i) => i), false); // north
     addSkirt(Array.from({ length: rowSize }, (_, i) => segments * rowSize + i), true); // south
     addSkirt(Array.from({ length: rowSize }, (_, i) => i * rowSize), true); // west
@@ -680,6 +698,26 @@ function buildBiomeScenery(
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+
+    // Calculate top normals from the same world-space height field on every
+    // sector so LOD boundaries do not produce different lighting gradients.
+    const normalValues = geometry.attributes.normal;
+    const normalStep = 1.5;
+    const normal = new THREE.Vector3();
+    for (let zIndex = 0; zIndex <= segments; zIndex++) {
+      const worldZ = centerZ - sectorHalf + (zIndex / segments) * sectorSize;
+      for (let xIndex = 0; xIndex <= segments; xIndex++) {
+        const worldX = centerX - sectorHalf + (xIndex / segments) * sectorSize;
+        const left = samplePerimeterTerrainHeight(worldX - normalStep, worldZ, { isNight, protectedRadius });
+        const right = samplePerimeterTerrainHeight(worldX + normalStep, worldZ, { isNight, protectedRadius });
+        const north = samplePerimeterTerrainHeight(worldX, worldZ - normalStep, { isNight, protectedRadius });
+        const south = samplePerimeterTerrainHeight(worldX, worldZ + normalStep, { isNight, protectedRadius });
+        normal.set(left - right, normalStep * 2, north - south).normalize();
+        normalValues.setXYZ(zIndex * rowSize + xIndex, normal.x, normal.y, normal.z);
+      }
+    }
+    normalValues.needsUpdate = true;
+    geometry.computeBoundingSphere();
     return geometry;
   };
 
@@ -697,22 +735,50 @@ function buildBiomeScenery(
         Math.hypot(maxX, minZ),
         Math.hypot(maxX, maxZ),
       );
-      const centerRadius = Math.hypot(centerX, centerZ);
-      const segments = getTerrainLodSegments(
-        centerRadius,
-        maxRadius,
-        protectedRadius,
-        isSoftwareGl,
-      );
-      const floorGeo = buildTerrainSector(centerX, centerZ, segments);
-      const floorMesh = new THREE.Mesh(floorGeo, terrainMat);
-      floorMesh.position.set(centerX, 0, centerZ);
-      floorMesh.receiveShadow = true;
-      group.add(floorMesh);
-      disposables.push(floorGeo);
+      const flat = maxRadius <= protectedRadius;
+      const initialTier: TerrainLodTier = flat ? 'low' : 'medium';
+      const meshes: Partial<Record<TerrainLodTier, THREE.Mesh>> = {};
+      const tiers: TerrainLodTier[] = flat ? ['low'] : ['high', 'medium', 'low'];
+
+      for (const tier of tiers) {
+        const geometry = buildTerrainSector(centerX, centerZ, getTerrainLodSegments(tier, isSoftwareGl));
+        const mesh = new THREE.Mesh(geometry, terrainMat);
+        mesh.position.set(centerX, 0, centerZ);
+        mesh.receiveShadow = true;
+        mesh.visible = tier === initialTier;
+        group.add(mesh);
+        meshes[tier] = mesh;
+        disposables.push(geometry);
+      }
+
+      terrainSectors.push({ minX, maxX, minZ, maxZ, flat, currentTier: initialTier, meshes });
     }
   }
   disposables.push(terrainMat);
+
+  const updateTerrainLod = (camera: THREE.Camera, secondaryCamera?: THREE.Camera) => {
+    const cameraA = camera.position;
+    const cameraB = secondaryCamera?.position;
+    for (const sector of terrainSectors) {
+      if (sector.flat) continue;
+      const distanceToSector = (position: THREE.Vector3) => {
+        const dx = Math.max(sector.minX - position.x, 0, position.x - sector.maxX);
+        const dz = Math.max(sector.minZ - position.z, 0, position.z - sector.maxZ);
+        return Math.hypot(dx, dz);
+      };
+      const primaryDistance = distanceToSector(cameraA);
+      const secondaryDistance = cameraB ? distanceToSector(cameraB) : Infinity;
+      const nearestDistance = Math.min(primaryDistance, secondaryDistance);
+      const nextTier = chooseTerrainLodTier(nearestDistance, sector.currentTier);
+      if (nextTier === sector.currentTier) continue;
+      const previousMesh = sector.meshes[sector.currentTier];
+      const nextMesh = sector.meshes[nextTier];
+      if (!nextMesh) continue;
+      if (previousMesh) previousMesh.visible = false;
+      nextMesh.visible = true;
+      sector.currentTier = nextTier;
+    }
+  };
 
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
   const waterSet = getWaterMaps(track.biome, pbrOpts);
@@ -1238,6 +1304,7 @@ export function buildTrackAndEnvironment(
     starMat,
     beamMat,
     sunMat,
+    updateTerrainLod,
   } = buildBiomeScenery(
     track,
     group,
@@ -1880,6 +1947,7 @@ export function buildTrackAndEnvironment(
     starMat,
     beamMat,
     sunMat,
+    updateTerrainLod,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },
