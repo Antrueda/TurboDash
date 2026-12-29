@@ -50,7 +50,8 @@ test('river polyline distance is measured in the XZ plane', () => {
   assert.equal(getDistanceToRiverPath(15, 0, path), 5);
 });
 
-test('river mouth widens and fades into the coastal sea', () => {
+test('river source pool and coastal mouth have gradual width profiles', () => {
+  assert.ok(getRiverWidthScale(0) > getRiverWidthScale(0.2));
   assert.ok(getRiverWidthScale(0.95) > getRiverWidthScale(0.2));
   assert.equal(getRiverMouthOpacity(0.5), 1);
   assert.equal(getRiverMouthOpacity(1), 0);
