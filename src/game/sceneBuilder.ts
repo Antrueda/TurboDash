@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
 import { applyShallowWaterCaustics, type WaterCausticsController } from './waterCaustics';
+import {
+  buildRiverBedGeometry,
+  buildRiverSurfaceGeometry,
+  getDistanceToRiverPath,
+  getRiverChannelTerrainHeight,
+  RIVER_BANK_HALF_WIDTH,
+} from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
 import { chooseTerrainLodTier, getTerrainLodSegments, getTerrainProtectedRadius, samplePerimeterTerrainHeight, type TerrainLodTier } from './terrain';
@@ -574,6 +581,30 @@ function buildBiomeScenery(
   const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
   const waterCausticsControllers: WaterCausticsController[] = [];
 
+  // A single meandering channel starts beyond the western terrain edge and
+  // widens into the coastal sea. Its footprint also shapes the terrain below.
+  const riverCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-300, 0, -136),
+    new THREE.Vector3(-250, 0, -112),
+    new THREE.Vector3(-90, 0, -45),
+    new THREE.Vector3(-5, 0, 12),
+    new THREE.Vector3(75, 0, 70),
+    new THREE.Vector3(150, 0, 110),
+    new THREE.Vector3(225, 0, 145),
+  ]);
+  const riverPathSamples = riverCurve.getSpacedPoints(128);
+  const baseTerrainHeightAt = (x: number, z: number): number =>
+    samplePerimeterTerrainHeight(x, z, { isNight, protectedRadius: terrainProtectedRadius });
+  const terrainProtectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
+  const terrainHeightAt = (x: number, z: number): number => {
+    const baseHeight = samplePerimeterTerrainHeight(x, z, {
+      isNight,
+      protectedRadius: terrainProtectedRadius,
+    });
+    const riverDistance = getDistanceToRiverPath(x, z, riverPathSamples);
+    return getRiverChannelTerrainHeight(baseHeight, x, riverDistance, isNight);
+  };
+
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
     const cSq = minClearance * minClearance;
     for (let i = 0; i < samples.length; i += 4) {
@@ -605,7 +636,7 @@ function buildBiomeScenery(
   // geometry variants; the nearest camera chooses which one is rendered.
   // During local split-screen both cameras contribute to the nearest distance.
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
-  const protectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
+  const protectedRadius = terrainProtectedRadius;
   const terrainSize = 580;
   const sectorCount = 4;
   const sectorSize = terrainSize / sectorCount;
@@ -660,7 +691,7 @@ function buildBiomeScenery(
       for (let xIndex = 0; xIndex <= segments; xIndex++) {
         const localX = -sectorHalf + (xIndex / segments) * sectorSize;
         const worldX = centerX + localX;
-        const height = samplePerimeterTerrainHeight(worldX, worldZ, { isNight, protectedRadius });
+        const height = terrainHeightAt(worldX, worldZ);
         addVertex(worldX, worldZ, height);
       }
     }
@@ -725,10 +756,10 @@ function buildBiomeScenery(
       const worldZ = centerZ - sectorHalf + (zIndex / segments) * sectorSize;
       for (let xIndex = 0; xIndex <= segments; xIndex++) {
         const worldX = centerX - sectorHalf + (xIndex / segments) * sectorSize;
-        const left = samplePerimeterTerrainHeight(worldX - normalStep, worldZ, { isNight, protectedRadius });
-        const right = samplePerimeterTerrainHeight(worldX + normalStep, worldZ, { isNight, protectedRadius });
-        const north = samplePerimeterTerrainHeight(worldX, worldZ - normalStep, { isNight, protectedRadius });
-        const south = samplePerimeterTerrainHeight(worldX, worldZ + normalStep, { isNight, protectedRadius });
+        const left = terrainHeightAt(worldX - normalStep, worldZ);
+        const right = terrainHeightAt(worldX + normalStep, worldZ);
+        const north = terrainHeightAt(worldX, worldZ - normalStep);
+        const south = terrainHeightAt(worldX, worldZ + normalStep);
         normal.set(left - right, normalStep * 2, north - south).normalize();
         normalValues.setXYZ(zIndex * rowSize + xIndex, normal.x, normal.y, normal.z);
       }
@@ -752,7 +783,12 @@ function buildBiomeScenery(
         Math.hypot(maxX, minZ),
         Math.hypot(maxX, maxZ),
       );
-      const flat = maxRadius <= protectedRadius;
+      const hasRiverChannel = riverPathSamples.some((point) => {
+        const dx = Math.max(minX - point.x, 0, point.x - maxX);
+        const dz = Math.max(minZ - point.z, 0, point.z - maxZ);
+        return Math.hypot(dx, dz) <= RIVER_BANK_HALF_WIDTH + 4;
+      });
+      const flat = maxRadius <= protectedRadius && !hasRiverChannel;
       const initialTier: TerrainLodTier = flat ? 'low' : 'medium';
       const meshes: Partial<Record<TerrainLodTier, THREE.Mesh>> = {};
       const tiers: TerrainLodTier[] = flat ? ['low'] : ['high', 'medium', 'low'];
@@ -825,19 +861,76 @@ function buildBiomeScenery(
   });
   disposables.push(riverMap, riverNormalMap, riverRoughnessMap, waterMat);
 
-  const riverCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-250, 0.09, -112),
-    new THREE.Vector3(-90, 0.09, -45),
-    new THREE.Vector3(-5, 0.09, 12),
-    new THREE.Vector3(75, 0.09, 70),
-    new THREE.Vector3(190, 0.09, 125),
-  ]);
-  const riverGeo = new THREE.TubeGeometry(riverCurve, 52, 11.5, 6, false);
-  riverGeo.scale(1, 0.02, 1);
+  // Build a shallow, terrain-integrated river channel instead of a flattened tube.
+  const riverBedSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+  const riverBedMap = riverBedSet.map.clone();
+  const riverBedNormalMap = riverBedSet.normalMap.clone();
+  const riverBedRoughnessMap = riverBedSet.roughnessMap.clone();
+  riverBedMap.repeat.set(1, 1);
+  riverBedNormalMap.repeat.set(1, 1);
+  riverBedRoughnessMap.repeat.set(1, 1);
+
+  const riverBedGeo = buildRiverBedGeometry(
+    riverCurve,
+    baseTerrainHeightAt,
+    isSoftwareGl ? 112 : 160,
+    isNight,
+  );
+  const riverBedMat = new THREE.MeshStandardMaterial({
+    map: riverBedMap,
+    normalMap: riverBedNormalMap,
+    roughnessMap: riverBedRoughnessMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    color: isNight ? '#6b88a2' : '#d3c18c',
+    roughness: 0.96,
+    metalness: 0,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const riverBedMesh = new THREE.Mesh(riverBedGeo, riverBedMat);
+  riverBedMesh.renderOrder = 1;
+  riverBedMesh.receiveShadow = true;
+  group.add(riverBedMesh);
+  disposables.push(riverBedGeo, riverBedMap, riverBedNormalMap, riverBedRoughnessMap, riverBedMat);
+
+  // The river water is a narrow, horizontal ribbon with a tapered source and
+  // a widened mouth that fades under the sea plane.
+  const riverMap = waterSet.map.clone();
+  const riverNormalMap = waterSet.normalMap.clone();
+  const riverRoughnessMap = waterSet.roughnessMap.clone();
+  riverMap.repeat.set(1, 1);
+  riverNormalMap.repeat.set(1, 1);
+  riverRoughnessMap.repeat.set(1, 1);
+
+  const waterMat = new THREE.MeshStandardMaterial({
+    map: riverMap,
+    normalMap: riverNormalMap,
+    roughnessMap: riverRoughnessMap,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+    color: isNight ? '#789ab8' : '#78b5ca',
+    roughness: 0.58,
+    metalness: isNight ? 0.12 : 0.06,
+    emissive: isNight ? '#073c68' : '#07506b',
+    emissiveIntensity: isNight ? 0.12 : 0.035,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const riverGeo = buildRiverSurfaceGeometry(
+    riverCurve,
+    isSoftwareGl ? 112 : 160,
+    isNight,
+  );
   const riverMesh = new THREE.Mesh(riverGeo, waterMat);
-  riverMesh.position.y = 0.07;
+  riverMesh.renderOrder = 2;
+  riverMesh.receiveShadow = true;
   group.add(riverMesh);
-  disposables.push(riverGeo);
+  disposables.push(riverGeo, riverMap, riverNormalMap, riverRoughnessMap, waterMat);
 
   let coastalWater: Water | null = null;
   if (!isNight) {
