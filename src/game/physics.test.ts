@@ -620,5 +620,48 @@ test('Upshifting gears and boost pads trigger driver gearShiftTimer animation', 
   assert.ok(player.gearShiftTimer > 0.1, 'Expected upshift to trigger gearShiftTimer');
 });
 
+test('Drift release awards a mini-turbo only after the charge threshold', () => {
+  const track = TRACKS[0];
+  const settings = {
+    ...DEFAULT_ACCESSIBILITY,
+    smartSteering: false,
+    autoAccelerate: false,
+  };
 
+  const chargedState = createInitialRaceState(track, 0);
+  chargedState.countdown = 0;
+  const chargedPlayer = chargedState.karts.find((kart) => kart.isPlayer)!;
+  chargedPlayer.speed = 30;
 
+  for (let i = 0; i < 20; i++) {
+    stepRaceSimulation(
+      chargedState,
+      { ...IDLE_INPUT, throttle: true, steer: 1, drift: true },
+      settings,
+      0.05,
+    );
+  }
+
+  assert.ok(chargedPlayer.driftCharge >= 0.75);
+  const releaseEvents = stepRaceSimulation(chargedState, IDLE_INPUT, settings, 0.05);
+  assert.equal(releaseEvents.playerBoosted, true);
+  assert.ok(chargedPlayer.boostTimer > 0.7);
+
+  const shortState = createInitialRaceState(track, 0);
+  shortState.countdown = 0;
+  const shortPlayer = shortState.karts.find((kart) => kart.isPlayer)!;
+  shortPlayer.speed = 30;
+
+  for (let i = 0; i < 5; i++) {
+    stepRaceSimulation(
+      shortState,
+      { ...IDLE_INPUT, throttle: true, steer: 1, drift: true },
+      settings,
+      0.05,
+    );
+  }
+
+  const shortRelease = stepRaceSimulation(shortState, IDLE_INPUT, settings, 0.05);
+  assert.equal(shortRelease.playerBoosted, false);
+  assert.equal(shortPlayer.boostTimer, 0);
+});
