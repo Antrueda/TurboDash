@@ -6,7 +6,7 @@ import {
   buildRiverSurfaceGeometry,
   getDistanceToRiverPath,
   getRiverChannelTerrainHeight,
-  RIVER_BANK_HALF_WIDTH,
+  RIVER_TERRAIN_BANK_HALF_WIDTH,
 } from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
@@ -593,9 +593,9 @@ function buildBiomeScenery(
     new THREE.Vector3(225, 0, 145),
   ]);
   const riverPathSamples = riverCurve.getSpacedPoints(128);
+  const terrainProtectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
   const baseTerrainHeightAt = (x: number, z: number): number =>
     samplePerimeterTerrainHeight(x, z, { isNight, protectedRadius: terrainProtectedRadius });
-  const terrainProtectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
   const terrainHeightAt = (x: number, z: number): number => {
     const baseHeight = samplePerimeterTerrainHeight(x, z, {
       isNight,
@@ -786,7 +786,7 @@ function buildBiomeScenery(
       const hasRiverChannel = riverPathSamples.some((point) => {
         const dx = Math.max(minX - point.x, 0, point.x - maxX);
         const dz = Math.max(minZ - point.z, 0, point.z - maxZ);
-        return Math.hypot(dx, dz) <= RIVER_BANK_HALF_WIDTH + 4;
+        return Math.hypot(dx, dz) <= RIVER_TERRAIN_BANK_HALF_WIDTH + 4;
       });
       const flat = maxRadius <= protectedRadius && !hasRiverChannel;
       const initialTier: TerrainLodTier = flat ? 'low' : 'medium';
