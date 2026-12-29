@@ -233,3 +233,27 @@ test('coastal terrain reaches sea level along a curved shoreline instead of a st
   assert.ok(northernInland > 0);
   assert.equal(northernSea, 0);
 });
+
+
+test('new volcanic, alpine and tropical landscapes are deterministic and bounded', () => {
+  const styles = [
+    'volcanic-caldera',
+    'alpine-snowfields',
+    'tropical-jungle',
+  ] as const;
+
+  for (const landscapeStyle of styles) {
+    const options = {
+      isNight: false,
+      landscapeStyle,
+      trackSamples: [],
+      trackHalfWidth: 9,
+    };
+    const first = sampleTrackAwareTerrainHeight(64, -42, options);
+    const second = sampleTrackAwareTerrainHeight(64, -42, options);
+
+    assert.equal(first, second, `${landscapeStyle} should be deterministic`);
+    assert.ok(Number.isFinite(first), `${landscapeStyle} should return a finite height`);
+    assert.ok(first > -12 && first < 60, `${landscapeStyle} should stay within safe height bounds`);
+  }
+});
