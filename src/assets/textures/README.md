@@ -14,9 +14,9 @@ Example for both `coastal_day` and `starry_night`:
 
 | Poly Haven channel | Filename expected by TurboDash |
 | --- | --- |
-| Normal (GL) | `track_normal.webp` |
-| Rough | `track_roughness.webp` |
-| AO | `track_ao.webp` |
+| Normal (GL) | `track_normal.png` |
+| Rough | `track_roughness.png` |
+| AO | `track_ao.png` |
 
 Do not add `track_albedo.webp` unless you intentionally want to replace the orange procedural track colour with the asset's grey asphalt diffuse map. If you do add it, it must be named `track_albedo.webp`.
 
