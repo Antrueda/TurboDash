@@ -136,6 +136,7 @@ const INITIAL_HUD: HudSnapshot = {
   weather: 'sunny',
   gripFactor: 1,
   surfaceType: 'track',
+  canRecover: false,
   standings: [],
   minimapKarts: [],
 };
@@ -239,6 +240,7 @@ export default function App() {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   });
 
   const input2Ref = useRef<InputState>({
@@ -248,6 +250,7 @@ export default function App() {
     drift: false,
     useItemPressed: false,
     jumpPressed: false,
+    recoverPressed: false,
   });
 
   const keysHeldRef = useRef<Set<string>>(new Set());
@@ -269,12 +272,14 @@ export default function App() {
     inputRef.current.drift = false;
     inputRef.current.useItemPressed = false;
     inputRef.current.jumpPressed = false;
+    inputRef.current.recoverPressed = false;
     input2Ref.current.steer = 0;
     input2Ref.current.throttle = false;
     input2Ref.current.brake = false;
     input2Ref.current.drift = false;
     input2Ref.current.useItemPressed = false;
     input2Ref.current.jumpPressed = false;
+    input2Ref.current.recoverPressed = false;
   }, []);
 
   // Online WebSocket lifecycle
