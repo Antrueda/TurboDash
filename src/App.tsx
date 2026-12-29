@@ -283,6 +283,8 @@ export default function App() {
         if (connected && pendingRoomJoinRef.current) {
           const code = pendingRoomJoinRef.current;
           pendingRoomJoinRef.current = null;
+          // A saved session takes priority over a fresh deep-link join.
+          if (onlineClient.hasResumeSessionFor(code)) return;
           const preset = kartPresets[selectedPresetIndex] ?? kartPresets[0];
           onlineClient.joinRoom({
             code,
