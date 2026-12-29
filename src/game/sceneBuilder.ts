@@ -928,7 +928,8 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   const waterMat = new THREE.MeshStandardMaterial({
     normalMap: riverNormalMap,
     normalScale: new THREE.Vector2(0.28, 0.28),
-    color: isNight ? '#17436d' : '#087cae',
+    // Vertex colors describe the shallow-to-deep water gradient.
+    color: '#ffffff',
     roughness: 0.48,
     metalness: isNight ? 0.12 : 0.04,
     emissive: isNight ? '#073c68' : '#07506b',
@@ -1039,6 +1040,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
       // Preserve a lightweight translucent sea on software renderers.
       seaGeo.rotateX(-Math.PI / 2);
       const fallbackSeaMat = waterMat.clone();
+      fallbackSeaMat.color.set('#087cae');
       fallbackSeaMat.transparent = true;
       fallbackSeaMat.opacity = 0.84;
       fallbackSeaMat.depthWrite = false;
