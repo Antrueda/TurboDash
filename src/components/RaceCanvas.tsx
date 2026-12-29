@@ -1086,6 +1086,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const p2Summary: PlayerHudSummary | undefined = p2Kart
         ? {
             name: p2Kart.name,
+            surfaceType: p2Kart.surfaceType,
             lap: p2Kart.lap,
             rank: p2Kart.rank,
             speedKmh: Math.round(Math.abs(p2Kart.speed) * 3.1),
@@ -1127,6 +1128,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         weatherMode: raceState.weatherMode,
         weather: raceState.weather,
         gripFactor: raceState.gripFactor,
+        surfaceType: player.surfaceType,
         p2: p2Summary,
         standings,
         minimapKarts: raceState.karts.map((k) => ({
