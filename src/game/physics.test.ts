@@ -886,3 +886,25 @@ test('Missing a mandatory jump gap triggers automatic recovery with a stronger p
   assert.ok(player.recoveryPenaltyTimer > 3.5);
   assert.ok(Math.abs(player.s - (gate.s - 31.5)) < 4);
 });
+
+
+test('built-in route variety includes volcanic tunnels, alpine jumps and a tropical spiral landmark', () => {
+  const caldera = TRACKS.find((track) => track.id === 'caldera-roja');
+  const alpine = TRACKS.find((track) => track.id === 'cumbre-boreal');
+  const spiral = TRACKS.find((track) => track.id === 'espiral-esmeralda');
+
+  assert.ok(caldera);
+  assert.equal(caldera.biome, 'volcanic_dusk');
+  assert.equal(caldera.routeStyle, 'hybrid');
+  assert.ok((caldera.tunnels?.length ?? 0) > 0);
+  assert.ok((caldera.jumpGates?.length ?? 0) > 0);
+
+  assert.ok(alpine);
+  assert.equal(alpine.biome, 'alpine_snow');
+  assert.equal(alpine.routeStyle, 'mountain');
+  assert.ok((alpine.jumpGates?.length ?? 0) >= 2);
+
+  assert.ok(spiral);
+  assert.equal(spiral.biome, 'tropical_dawn');
+  assert.equal(spiral.routeStyle, 'spiral');
+});
