@@ -52,6 +52,7 @@ test('Route archetypes create the expected tunnel and mandatory-jump features', 
 
     for (const gate of track.jumpGates ?? []) {
       assert.ok(gate.gapEndS > gate.gapStartS);
+      assert.ok(gate.width >= track.halfWidth * 2, 'Jump gate must cover the full drivable width');
       assert.ok(
         track.ramps.some((ramp) => ramp.id === `${gate.id}-takeoff`),
         `Mandatory gap ${gate.id} must have a paired take-off ramp`,
