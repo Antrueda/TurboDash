@@ -634,7 +634,6 @@ function buildBiomeScenery(
     const indices: number[] = [];
     const rowSize = segments + 1;
     const skirtDepth = 8;
-    const topVertexCount = rowSize * rowSize;
 
     const addVertex = (worldX: number, worldZ: number, y: number): number => {
       const index = positions.length / 3;
@@ -1286,7 +1285,7 @@ function buildBiomeScenery(
   group.add(arch1, arch2);
   disposables.push(archRingGeo, archTrimGeo, archRingMat, archTrimMat);
 
-  return { waterMat, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat };
+  return { waterMat, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod };
 }
 
 export function buildTrackAndEnvironment(
