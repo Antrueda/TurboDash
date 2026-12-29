@@ -773,6 +773,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
       trackScene = buildTrackAndEnvironment(track, maxAnisotropy, isSoftwareGl);
       scene.add(trackScene.group);
+      // Lower sun / moon angles create readable long shadows and stronger surface relief.
+      // Keep the shadow camera centred on the course origin for both biomes.
+      const isNight = track.biome === 'starry_night';
+      sunLight.position.set(isNight ? -68 : 78, isNight ? 46 : 58, isNight ? -56 : 66);
+      sunLight.target.position.set(0, 0, 0);
+      sunLight.target.updateMatrixWorld();
+      sunLight.shadow.needsUpdate = true;
       // Biome-specific equirect procedural sky; three converts it to PMREM automatically.
       scene.environment = getEnvironmentTexture(track.biome);
       scene.environmentIntensity = track.biome === 'starry_night' ? 0.55 : 0.85;
@@ -934,7 +941,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         () => ({ width: viewW, height: viewH }),
       );
       composer.addPass(scenePass);
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(viewW, viewH), 0.35, 0.45, 0.82);
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(viewW, viewH), 0.36, 0.42, 0.74);
       composer.addPass(bloomPass);
       outputPass = new OutputPass();
       composer.addPass(outputPass);
@@ -1804,11 +1811,23 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
 
       if (bloomPass) {
-        // Subtle speed-reactive glow: stronger during boosts, restrained at low speed.
-        // Keep the effect bounded so split-screen and mobile GPUs stay predictable.
-        const speedGlow = Math.min(1, Math.abs(playerKart.speed) / 45) * 0.1;
-        const boostGlow = playerKart.boostTimer > 0 ? 0.18 : 0;
-        const targetBloom = Math.min(0.56, 0.28 + speedGlow + boostGlow);
+        // Use the strongest active human-player effect so split-screen P2 also
+        // gets the correct response without adding another post-processing pass.
+        let speedGlow = 0;
+        let boostGlow = 0;
+        let itemGlow = 0;
+        for (const kart of raceState.karts) {
+          if (!kart.isPlayer) continue;
+          speedGlow = Math.max(speedGlow, Math.min(1, Math.abs(kart.speed) / 45) * 0.1);
+          if (kart.boostTimer > 0) boostGlow = Math.max(boostGlow, 0.18);
+          const activeItem = activeItemVisuals.get(kart.id);
+          if (kart.starTimer > 0 || activeItem === 'star') {
+            itemGlow = Math.max(itemGlow, 0.16);
+          } else if (activeItem === 'triple_boost') {
+            itemGlow = Math.max(itemGlow, 0.08);
+          }
+        }
+        const targetBloom = Math.min(0.68, 0.24 + speedGlow + boostGlow + itemGlow);
         bloomPass.strength = THREE.MathUtils.damp(bloomPass.strength, targetBloom, 5, dt);
       }
 
@@ -1865,6 +1884,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
         const sample = sampleTrackAtS(activeTrack, kart.s);
         rig.root.position.set(kart.worldX, kart.worldY, kart.worldZ);
+
+        // Keep the soft contact shadow projected onto the road instead of
+        // letting it float with the chassis during jumps.
+        const jumpHeight = Math.max(0, kart.jumpY);
+        const shadowSpread = 1 + Math.min(0.65, jumpHeight * 0.16);
+        rig.contactShadow.position.y = 0.04 - jumpHeight;
+        rig.contactShadow.scale.set(shadowSpread, 1, shadowSpread);
+        const contactShadowMat = rig.contactShadow.material;
+        if (contactShadowMat instanceof THREE.MeshBasicMaterial) {
+          contactShadowMat.opacity = Math.max(0.12, 0.52 - jumpHeight * 0.09);
+        }
 
         _vX.set(-sample.rx, -sample.ry, -sample.rz);
         _vY.set(sample.ux, sample.uy, sample.uz);
