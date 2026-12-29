@@ -449,7 +449,10 @@ export function getKartVisualTiltTarget(
   const driftBlend = Math.max(0, Math.min(1, driftCharge / 2));
   const steeringLean = -steer * 0.13 * speedBlend;
   const driftLean = -Math.sign(driftDir) * (0.045 + driftBlend * 0.055) * speedBlend;
-  return Math.max(-0.2, Math.min(0.2, steeringLean + driftLean));
+  const tilt = Math.max(-0.2, Math.min(0.2, steeringLean + driftLean));
+  // Normalize negative zero so deterministic pose tests and downstream UI
+  // receive one canonical neutral value.
+  return tilt === 0 ? 0 : tilt;
 }
 
 export interface StepEvents {
