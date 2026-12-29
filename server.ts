@@ -830,7 +830,7 @@ async function startServer() {
           }
           const room = rooms.get(code);
           const player = room?.players.find((entry) => entry.resumeToken === token);
-          if (!room || !player || player.connected) {
+          if (!room || !player) {
             sendToClient(client, { type: 'room:error', message: 'La sesión de carrera ya no está disponible.' });
             return;
           }
