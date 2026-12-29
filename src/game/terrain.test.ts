@@ -216,3 +216,20 @@ test('terrain blends rocky slopes and damp river banks independently', () => {
   assert.ok(steep.dampBank > 0.9);
   assert.equal(dry.dampBank, 0);
 });
+
+
+test('coastal terrain reaches sea level along a curved shoreline instead of a straight X boundary', () => {
+  const options = {
+    isNight: false,
+    landscapeStyle: 'coastal-river-valley' as const,
+    trackSamples: [],
+    trackHalfWidth: 8.5,
+  };
+  const centralShore = sampleTrackAwareTerrainHeight(98, 0, options);
+  const northernInland = sampleTrackAwareTerrainHeight(112, -220, options);
+  const northernSea = sampleTrackAwareTerrainHeight(129, -220, options);
+
+  assert.equal(centralShore, 0);
+  assert.ok(northernInland > 0);
+  assert.equal(northernSea, 0);
+});
