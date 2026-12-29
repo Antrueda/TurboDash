@@ -943,11 +943,15 @@ export function stepRaceSimulation(
 
     let missedMandatoryJump = false;
     for (const gate of track.jumpGates ?? []) {
-      const previousGateDelta = wrapDeltaS(prevS, gate.s, track.totalLength);
-      const currentGateDelta = wrapDeltaS(kart.s, gate.s, track.totalLength);
-      const crossedGap = previousGateDelta < 0 && currentGateDelta >= 0;
+      // A jump is only complete after the kart clears the far edge of the
+      // physical gap while still airborne with meaningful vertical clearance.
+      const previousExitDelta = wrapDeltaS(prevS, gate.gapEndS, track.totalLength);
+      const currentExitDelta = wrapDeltaS(kart.s, gate.gapEndS, track.totalLength);
+      const crossedGapExit = previousExitDelta < 0 && currentExitDelta >= 0;
       const withinGapWidth = Math.abs(kart.lateral - gate.lateral) <= gate.width * 0.5;
-      if (crossedGap && withinGapWidth && !kart.airborne && kart.jumpY < 1.0) {
+      const clearedGap =
+        kart.airborne && kart.jumpY >= 0.85 && kart.jumpVy > -12;
+      if (crossedGapExit && withinGapWidth && !clearedGap) {
         restoreKartAtLastSafePoint(kart, track, safeHalfWidth, 3.8);
         missedMandatoryJump = true;
         if (kart === primaryPlayer) {
