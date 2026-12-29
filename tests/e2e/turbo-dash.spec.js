@@ -21,7 +21,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
     }
   });
 
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('title-overlay')).toBeVisible();
 
   const canvas = page.getByTestId('race-canvas-container').locator('canvas');
@@ -90,7 +90,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
 
 test('mobile viewport can open the menu and start a race', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
 
   await expect(page.getByTestId('title-overlay')).toBeVisible();
   await expect(page.getByTestId('race-canvas-container').locator('canvas')).toBeVisible();
