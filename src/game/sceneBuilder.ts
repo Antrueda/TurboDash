@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { sampleTrackAtS } from './tracks';
-import { TrackBiome, TrackDef } from './types';
+import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
+import { TrackDef } from './types';
 
 export { createAllKartRigs, type KartRig } from './kartBuilder';
 
@@ -23,216 +24,6 @@ export interface TrackSceneObjects {
 function pseudoRand(seed: number): number {
   const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453123;
   return s - Math.floor(s);
-}
-
-function createTrackSurfaceTexture(maxAnisotropy: number, biome: TrackBiome): {
-  map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-} {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  // Rich anodized Hot Wheels metallic-orange plastic gradient
-  const grad = ctx.createLinearGradient(0, 0, 512, 0);
-  if (biome === 'starry_night') {
-    grad.addColorStop(0, '#c2410c');
-    grad.addColorStop(0.14, '#ea580c');
-    grad.addColorStop(0.5, '#ff6b1a');
-    grad.addColorStop(0.86, '#ea580c');
-    grad.addColorStop(1, '#c2410c');
-  } else {
-    grad.addColorStop(0, '#dc4405');
-    grad.addColorStop(0.14, '#ff5e00');
-    grad.addColorStop(0.5, '#ff781f');
-    grad.addColorStop(0.86, '#ff5e00');
-    grad.addColorStop(1, '#dc4405');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Subtle racing groove & carbon micro-lanes
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-  ctx.fillRect(110, 0, 88, 512);
-  ctx.fillRect(314, 0, 88, 512);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-  for (let x = 44; x < 470; x += 22) {
-    ctx.fillRect(x, 0, 3, 512);
-  }
-
-  // Dual high-contrast white & sky-cyan outer rumble borders
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(14, 0, 12, 512);
-  ctx.fillRect(486, 0, 12, 512);
-
-  ctx.fillStyle = biome === 'starry_night' ? '#38bdf8' : '#0284c7';
-  ctx.fillRect(28, 0, 11, 512);
-  ctx.fillRect(473, 0, 11, 512);
-
-  // Alternating amber/navy rumble blocks along the inside edge
-  for (let y = 0; y < 512; y += 64) {
-    ctx.fillStyle = (y / 64) % 2 === 0 ? '#fde047' : '#0f172a';
-    ctx.fillRect(41, y, 7, 64);
-    ctx.fillRect(464, y, 7, 64);
-  }
-
-  // Directional centerline chevrons
-  ctx.fillStyle = 'rgba(255, 245, 200, 0.8)';
-  for (let cy = 110; cy < 512; cy += 256) {
-    ctx.beginPath();
-    ctx.moveTo(234, cy + 44);
-    ctx.lineTo(256, cy);
-    ctx.lineTo(278, cy + 44);
-    ctx.lineTo(278, cy + 68);
-    ctx.lineTo(256, cy + 26);
-    ctx.lineTo(234, cy + 68);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Molded track joint seam with metallic bevel highlight
-  ctx.fillStyle = 'rgba(90, 20, 0, 0.36)';
-  ctx.fillRect(0, 0, 512, 9);
-  ctx.fillStyle = 'rgba(255, 210, 140, 0.32)';
-  ctx.fillRect(0, 9, 512, 4);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = maxAnisotropy;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = 256;
-  bumpCanvas.height = 256;
-  const bctx = bumpCanvas.getContext('2d')!;
-  bctx.fillStyle = '#808080';
-  bctx.fillRect(0, 0, 256, 256);
-  for (let x = 22; x < 236; x += 11) {
-    bctx.fillStyle = '#969696';
-    bctx.fillRect(x, 0, 2, 256);
-  }
-  bctx.fillStyle = '#303030';
-  bctx.fillRect(0, 0, 256, 6);
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.anisotropy = maxAnisotropy;
-
-  return { map, bumpMap };
-}
-
-function createTerrainTexture(maxAnisotropy: number, biome: TrackBiome): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  if (biome === 'starry_night') {
-    ctx.fillStyle = '#0f1b38';
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Organic moonlit moss & twilight stone patches (no grid squares)
-    const tones = ['rgba(30, 58, 110, 0.32)', 'rgba(15, 118, 110, 0.16)', 'rgba(12, 20, 48, 0.35)'];
-    for (let i = 0; i < 180; i++) {
-      ctx.fillStyle = tones[i % tones.length];
-      const cx = pseudoRand(i * 5 + 1) * 512;
-      const cy = pseudoRand(i * 5 + 2) * 512;
-      const rx = 18 + pseudoRand(i * 5 + 3) * 42;
-      const ry = 14 + pseudoRand(i * 5 + 4) * 34;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, pseudoRand(i * 5 + 5) * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Bioluminescent starlight dew specks
-    const specks = ['#38bdf8', '#a5f3fc', '#c4b5fd'];
-    for (let i = 0; i < 220; i++) {
-      ctx.fillStyle = specks[i % specks.length];
-      ctx.globalAlpha = 0.25 + pseudoRand(i * 9 + 1) * 0.35;
-      ctx.beginPath();
-      ctx.arc(pseudoRand(i * 9 + 2) * 512, pseudoRand(i * 9 + 3) * 512, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  } else {
-    ctx.fillStyle = '#4cb952';
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Organic sunlit meadow variation & grass tufts
-    const greens = ['rgba(34, 150, 62, 0.28)', 'rgba(132, 204, 22, 0.22)', 'rgba(22, 128, 56, 0.25)'];
-    for (let i = 0; i < 200; i++) {
-      ctx.fillStyle = greens[i % greens.length];
-      const cx = pseudoRand(i * 6 + 1) * 512;
-      const cy = pseudoRand(i * 6 + 2) * 512;
-      const rx = 20 + pseudoRand(i * 6 + 3) * 44;
-      const ry = 14 + pseudoRand(i * 6 + 4) * 32;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, pseudoRand(i * 6 + 5) * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Crisp wildflower dots & grass blades
-    const flowers = ['#fef08a', '#ffffff', '#bae6fd', '#fbcfe8'];
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = flowers[i % flowers.length];
-      ctx.globalAlpha = 0.45;
-      ctx.beginPath();
-      ctx.arc(pseudoRand(i * 7 + 1) * 512, pseudoRand(i * 7 + 2) * 512, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(22, 22);
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
-function createWaterTexture(maxAnisotropy: number, biome: TrackBiome): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 512, 512);
-  if (biome === 'starry_night') {
-    grad.addColorStop(0, '#08264c');
-    grad.addColorStop(0.5, '#0c3566');
-    grad.addColorStop(1, '#08264c');
-  } else {
-    grad.addColorStop(0, '#0ea5e9');
-    grad.addColorStop(0.5, '#0284c7');
-    grad.addColorStop(1, '#0ea5e9');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Flowing curved wave crests
-  ctx.strokeStyle = biome === 'starry_night' ? 'rgba(125, 211, 252, 0.34)' : 'rgba(224, 247, 255, 0.48)';
-  ctx.lineWidth = 3;
-  for (let y = 18; y < 512; y += 36) {
-    for (let x = 0; x < 512; x += 96) {
-      const ox = (y % 72) === 18 ? 0 : 44;
-      ctx.beginPath();
-      ctx.moveTo((x + ox) % 512, y);
-      ctx.quadraticCurveTo((x + ox + 28) % 512, y - 6, (x + ox + 56) % 512, y);
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 16);
-  tex.anisotropy = maxAnisotropy;
-  return tex;
 }
 
 function createBuildingTexture(maxAnisotropy: number, isNight: boolean, baseColor: string): THREE.CanvasTexture {
@@ -770,6 +561,7 @@ function buildBiomeScenery(
   const samples = track.samples;
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
+  const pbrOpts = { anisotropy: maxAnisotropy, lowQuality: isSoftwareGl };
 
   const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
     const cSq = minClearance * minClearance;
@@ -799,8 +591,7 @@ function buildBiomeScenery(
   }
 
   // 1. Sculpted Perimeter Terrain (flat inside playable track zone, rolling hills along outer horizon)
-  const floorTex = createTerrainTexture(maxAnisotropy, track.biome);
-  disposables.push(floorTex);
+  const terrainSet = getTerrainMaps(track.biome, pbrOpts);
   const floorGeo = new THREE.PlaneGeometry(580, 580, 44, 44);
   floorGeo.rotateX(-Math.PI / 2);
 
@@ -822,10 +613,13 @@ function buildBiomeScenery(
   floorGeo.computeVertexNormals();
 
   const floorMat = new THREE.MeshStandardMaterial({
-    map: floorTex,
+    map: terrainSet.map,
+    normalMap: terrainSet.normalMap,
+    roughnessMap: terrainSet.roughnessMap,
+    normalScale: new THREE.Vector2(terrainSet.normalScale, terrainSet.normalScale),
     color: 0xffffff,
-    roughness: 0.88,
-    metalness: 0.02,
+    roughness: 1,
+    metalness: 0,
   });
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.position.y = 0;
@@ -834,12 +628,14 @@ function buildBiomeScenery(
   disposables.push(floorGeo, floorMat);
 
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
-  const waterTex = createWaterTexture(maxAnisotropy, track.biome);
-  disposables.push(waterTex);
+  const waterSet = getWaterMaps(track.biome, pbrOpts);
   const waterMat = new THREE.MeshStandardMaterial({
-    map: waterTex,
+    map: waterSet.map,
+    normalMap: waterSet.normalMap,
+    roughnessMap: waterSet.roughnessMap,
+    normalScale: new THREE.Vector2(waterSet.normalScale, waterSet.normalScale),
     color: 0xffffff,
-    roughness: 0.14,
+    roughness: 1,
     metalness: 0.38,
     emissive: isNight ? '#0c4a6e' : '#0284c7',
     emissiveIntensity: isNight ? 0.35 : 0.14,
@@ -868,9 +664,19 @@ function buildBiomeScenery(
     group.add(seaMesh);
     disposables.push(seaGeo);
 
+    const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
+    const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
     const beachGeo = new THREE.PlaneGeometry(28, 580);
     beachGeo.rotateX(-Math.PI / 2);
-    const beachMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.9 });
+    const beachMat = new THREE.MeshStandardMaterial({
+      map: sandSet.map,
+      normalMap: sandSet.normalMap,
+      roughnessMap: sandSet.roughnessMap,
+      normalScale: new THREE.Vector2(sandSet.normalScale, sandSet.normalScale),
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0,
+    });
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
     beachMesh.position.set(106, 0.05, 0);
     beachMesh.receiveShadow = true;
@@ -879,8 +685,24 @@ function buildBiomeScenery(
 
     // Coastal Islands & Red/White Striped Lighthouse in the Bay
     const islandGeo = new THREE.ConeGeometry(26, 14, 10);
-    const islandMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.85 });
-    const sandBaseMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.9 });
+    const islandMat = new THREE.MeshStandardMaterial({
+      map: islandSet.map,
+      normalMap: islandSet.normalMap,
+      roughnessMap: islandSet.roughnessMap,
+      normalScale: new THREE.Vector2(islandSet.normalScale, islandSet.normalScale),
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0,
+    });
+    const sandBaseMat = new THREE.MeshStandardMaterial({
+      map: sandSet.map,
+      normalMap: sandSet.normalMap,
+      roughnessMap: sandSet.roughnessMap,
+      normalScale: new THREE.Vector2(sandSet.normalScale, sandSet.normalScale),
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0,
+    });
     const sandBaseGeo = new THREE.CylinderGeometry(28, 32, 2.4, 12);
 
     [
@@ -1004,29 +826,48 @@ function buildBiomeScenery(
     const palmPositions: Array<[number, number]> = [
       [98, -95], [102, -55], [97, -15], [103, 25], [99, 68], [101, 108],
     ];
-    const pTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
-    const pTrunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
-    const frondGeo = new THREE.ConeGeometry(1.1, 4.8, 5);
-    frondGeo.rotateX(Math.PI * 0.42);
-    const frondMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.65 });
+    const palmEntries: Array<{ x: number; z: number; lean: number }> = [];
     palmPositions.forEach(([px, pz], idx) => {
       if (!isClearOfTrack(px, pz, track.halfWidth + 7)) return;
-      const pGroup = new THREE.Group();
-      pGroup.position.set(px, 0, pz);
-      const tMesh = new THREE.Mesh(pTrunkGeo, pTrunkMat);
-      tMesh.position.y = 4.2;
-      tMesh.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.12;
-      pGroup.add(tMesh);
-      for (let f = 0; f < 5; f++) {
-        const frond = new THREE.Mesh(frondGeo, frondMat);
-        const a = (f / 5) * Math.PI * 2;
-        frond.position.set(Math.cos(a) * 1.8, 8.2, Math.sin(a) * 1.8);
-        frond.rotation.y = -a + Math.PI / 2;
-        pGroup.add(frond);
-      }
-      group.add(pGroup);
+      palmEntries.push({ x: px, z: pz, lean: (idx % 2 === 0 ? 1 : -1) * 0.12 });
     });
-    disposables.push(pTrunkGeo, pTrunkMat, frondGeo, frondMat);
+    if (palmEntries.length > 0) {
+      const pTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
+      const pTrunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
+      const frondGeo = new THREE.ConeGeometry(1.1, 4.8, 5);
+      frondGeo.rotateX(Math.PI * 0.42);
+      const frondMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.65 });
+
+      const trunkMesh = new THREE.InstancedMesh(pTrunkGeo, pTrunkMat, palmEntries.length);
+      const frondMesh = new THREE.InstancedMesh(frondGeo, frondMat, palmEntries.length * 5);
+
+      let frondIdx = 0;
+      palmEntries.forEach((p, idx) => {
+        dummy.position.set(p.x, 4.2, p.z);
+        dummy.rotation.set(0, 0, p.lean);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        trunkMesh.setMatrixAt(idx, dummy.matrix);
+
+        for (let f = 0; f < 5; f++) {
+          const a = (f / 5) * Math.PI * 2;
+          dummy.position.set(p.x + Math.cos(a) * 1.8, 8.2, p.z + Math.sin(a) * 1.8);
+          dummy.rotation.set(0, -a + Math.PI / 2, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          frondMesh.setMatrixAt(frondIdx++, dummy.matrix);
+        }
+      });
+
+      [trunkMesh, frondMesh].forEach((m) => {
+        m.instanceMatrix.needsUpdate = true;
+        m.computeBoundingSphere();
+        m.castShadow = !isSoftwareGl;
+        m.receiveShadow = true;
+        group.add(m);
+      });
+      disposables.push(pTrunkGeo, pTrunkMat, frondGeo, frondMat);
+    }
   } else {
     // Glowing Starlight Crystals around the night open field
     const crystalCoords: Array<[number, number, number, string]> = [];
@@ -1174,27 +1015,46 @@ function buildBiomeScenery(
     leg2.rotation.x = -0.24;
     standGroup.add(leg1, leg2);
 
-    ferrisWheel = new THREE.Group();
-    ferrisWheel.position.set(0, 22, 0);
+    const wheel = new THREE.Group();
+    wheel.position.set(0, 22, 0);
+    ferrisWheel = wheel;
     const rimGeo = new THREE.TorusGeometry(16, 0.75, 10, 32);
     rimGeo.rotateY(Math.PI / 2);
     const rim = new THREE.Mesh(rimGeo, fwRimMat);
-    ferrisWheel.add(rim);
+    wheel.add(rim);
 
     const spokeGeo = new THREE.CylinderGeometry(0.22, 0.22, 32, 6);
     spokeGeo.rotateX(Math.PI / 2);
     const carGeo = new THREE.BoxGeometry(2.2, 2.2, 2.2);
+    const spokesMesh = new THREE.InstancedMesh(spokeGeo, fwBaseMat, 4);
+    const carMeshes = [
+      new THREE.InstancedMesh(carGeo, fwCarMat, 4),
+      new THREE.InstancedMesh(carGeo, fwRimMat, 4),
+    ];
+    const carCounts = [0, 0];
+    const fwDummy = new THREE.Object3D();
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       if (i < 4) {
-        const sp = new THREE.Mesh(spokeGeo, fwBaseMat);
-        sp.rotation.x = a;
-        ferrisWheel.add(sp);
+        fwDummy.position.set(0, 0, 0);
+        fwDummy.rotation.set(a, 0, 0);
+        fwDummy.scale.set(1, 1, 1);
+        fwDummy.updateMatrix();
+        spokesMesh.setMatrixAt(i, fwDummy.matrix);
       }
-      const car = new THREE.Mesh(carGeo, i % 2 === 0 ? fwCarMat : fwRimMat);
-      car.position.set(0, Math.sin(a) * 16, Math.cos(a) * 16);
-      ferrisWheel.add(car);
+      const slot = i % 2;
+      fwDummy.position.set(0, Math.sin(a) * 16, Math.cos(a) * 16);
+      fwDummy.rotation.set(0, 0, 0);
+      fwDummy.scale.set(1, 1, 1);
+      fwDummy.updateMatrix();
+      carMeshes[slot].setMatrixAt(carCounts[slot]++, fwDummy.matrix);
     }
+    [spokesMesh, ...carMeshes].forEach((m) => {
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+      m.castShadow = !isSoftwareGl;
+      wheel.add(m);
+    });
     standGroup.add(ferrisWheel);
     group.add(standGroup);
     disposables.push(fwBaseMat, fwRimMat, fwCarMat, legGeo, rimGeo, spokeGeo, carGeo);
@@ -1309,18 +1169,24 @@ export function buildTrackAndEnvironment(
   deckGeo.setIndex(deckIndices);
   deckGeo.computeVertexNormals();
 
-  const { map: trackMap, bumpMap: trackBump } = createTrackSurfaceTexture(maxAnisotropy, track.biome);
-  disposables.push(trackMap, trackBump, deckGeo);
+  // Cached PBR track set: deck UV layout (U across width, V every 10 units) is unchanged.
+  const trackSet = getTrackSurfaceMaps(track.biome, {
+    anisotropy: maxAnisotropy,
+    lowQuality: isSoftwareGl,
+  });
+  disposables.push(deckGeo);
 
   const deckMat = new THREE.MeshPhysicalMaterial({
-    map: trackMap,
-    bumpMap: trackBump,
-    bumpScale: 0.05,
+    map: trackSet.map,
+    normalMap: trackSet.normalMap,
+    roughnessMap: trackSet.roughnessMap,
+    normalScale: new THREE.Vector2(trackSet.normalScale, trackSet.normalScale),
     color: 0xffffff,
-    roughness: 0.25,
-    metalness: 0.08,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.16,
+    roughness: 1,
+    metalness: 0.25,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.25,
+    envMapIntensity: 0.9,
   });
   disposables.push(deckMat);
 
@@ -1552,14 +1418,25 @@ export function buildTrackAndEnvironment(
   const signMesh = new THREE.Mesh(signGeo, signMat);
   signMesh.position.set(0, 7.9, 0);
 
-  // 5 Race Gantry Light Pods below banner
+  // 5 Race Gantry Light Pods below banner (instanced per lens color)
   const podGeo = new THREE.SphereGeometry(0.24, 10, 8);
+  const redPods = new THREE.InstancedMesh(podGeo, lightRedMat, 4);
+  const greenPods = new THREE.InstancedMesh(podGeo, lightGreenMat, 1);
+  const podDummy = new THREE.Object3D();
   for (let i = 0; i < 5; i++) {
-    const px = -2.2 + i * 1.1;
-    const pod = new THREE.Mesh(podGeo, i === 4 ? lightGreenMat : lightRedMat);
-    pod.position.set(px, 5.2, 0.45);
-    gantry.add(pod);
+    podDummy.position.set(-2.2 + i * 1.1, 5.2, 0.45);
+    podDummy.updateMatrix();
+    if (i === 4) {
+      greenPods.setMatrixAt(0, podDummy.matrix);
+    } else {
+      redPods.setMatrixAt(i, podDummy.matrix);
+    }
   }
+  [redPods, greenPods].forEach((m) => {
+    m.instanceMatrix.needsUpdate = true;
+    m.computeBoundingSphere();
+    gantry.add(m);
+  });
 
   const lineStripGeo = new THREE.PlaneGeometry(hw * 1.9, 2.2);
   lineStripGeo.rotateX(-Math.PI / 2);
@@ -1601,6 +1478,8 @@ export function buildTrackAndEnvironment(
   const gateMat = new THREE.MeshBasicMaterial({ color: '#00f0ff' });
   disposables.push(boostGeo, gateArcGeo, gateMat);
 
+  const gateArcMatrices: THREE.Matrix4[] = [];
+  const gateDummy = new THREE.Object3D();
   track.boostPads.forEach((pad) => {
     const s = sampleTrackAtS(track, pad.s);
     const padTex = boostTex.clone();
@@ -1620,9 +1499,7 @@ export function buildTrackAndEnvironment(
 
     const padGroup = new THREE.Group();
     const padMesh = new THREE.Mesh(boostGeo, padMat);
-    const gateArc = new THREE.Mesh(gateArcGeo, gateMat);
-    gateArc.position.y = 0.2;
-    padGroup.add(padMesh, gateArc);
+    padGroup.add(padMesh);
 
     vX.set(-s.rx, -s.ry, -s.rz);
     vY.set(s.ux, s.uy, s.uz);
@@ -1635,7 +1512,25 @@ export function buildTrackAndEnvironment(
       s.z + s.rz * pad.lateral + s.uz * 0.04,
     );
     group.add(padGroup);
+
+    // Gate arc sits 0.2u above the pad along the track up vector; bake it into
+    // a world-space basis matrix so all gate arcs share one InstancedMesh.
+    gateDummy.position.set(
+      padGroup.position.x + s.ux * 0.2,
+      padGroup.position.y + s.uy * 0.2,
+      padGroup.position.z + s.uz * 0.2,
+    );
+    gateDummy.quaternion.copy(padGroup.quaternion);
+    gateDummy.updateMatrix();
+    gateArcMatrices.push(gateDummy.matrix.clone());
   });
+  if (gateArcMatrices.length > 0) {
+    const gateArcs = new THREE.InstancedMesh(gateArcGeo, gateMat, gateArcMatrices.length);
+    gateArcMatrices.forEach((mat, idx) => gateArcs.setMatrixAt(idx, mat));
+    gateArcs.instanceMatrix.needsUpdate = true;
+    gateArcs.computeBoundingSphere();
+    group.add(gateArcs);
+  }
 
   // 7. Jump Ramps (Hot Wheels Wedge Launch Ramps)
   const rampTex = createRampTexture(maxAnisotropy);
