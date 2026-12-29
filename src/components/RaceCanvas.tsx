@@ -1236,6 +1236,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
         // A restrained roll makes cornering weight visible without causing
         // motion sickness; reduced-camera-motion also softens the effect.
+        const driftBlend = THREE.MathUtils.clamp(kart.driftCharge / 2, 0, 1);
+        const cameraMotionScale = currentSettings.reducedCameraMotion ? 0.22 : 1;
+        // Keep the exit of a committed drift visible by looking into the slide.
+        const driftCameraOffset = kart.driftDir * driftBlend * 0.58 * cameraMotionScale;
         const cameraRoll = THREE.MathUtils.clamp(
           kart.visualTilt * (currentSettings.reducedCameraMotion ? 0.035 : 0.14),
           -0.04,
@@ -1246,14 +1250,14 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           .addScaledVector(_vX.set(pSample.rx, pSample.ry, pSample.rz), -cameraRoll)
           .normalize();
         tgtPos.set(
-          kart.worldX - dirX * backDist + pSample.ux * heightDist,
-          kart.worldY - dirY * backDist + pSample.uy * heightDist,
-          kart.worldZ - dirZ * backDist + pSample.uz * heightDist,
+          kart.worldX - dirX * backDist - pSample.rx * driftCameraOffset * 0.32 + pSample.ux * heightDist,
+          kart.worldY - dirY * backDist - pSample.ry * driftCameraOffset * 0.32 + pSample.uy * heightDist,
+          kart.worldZ - dirZ * backDist - pSample.rz * driftCameraOffset * 0.32 + pSample.uz * heightDist,
         );
         tgtLook.set(
-          kart.worldX + dirX * (9.5 + speedBlend * 2.5) + pSample.ux * 1.4,
-          kart.worldY + dirY * (9.5 + speedBlend * 2.5) + pSample.uy * 1.4,
-          kart.worldZ + dirZ * (9.5 + speedBlend * 2.5) + pSample.uz * 1.4,
+          kart.worldX + dirX * (9.5 + speedBlend * 2.5) + pSample.rx * driftCameraOffset * 0.82 + pSample.ux * 1.4,
+          kart.worldY + dirY * (9.5 + speedBlend * 2.5) + pSample.ry * driftCameraOffset * 0.82 + pSample.uy * 1.4,
+          kart.worldZ + dirZ * (9.5 + speedBlend * 2.5) + pSample.rz * driftCameraOffset * 0.82 + pSample.uz * 1.4,
         );
       }
 
@@ -1307,8 +1311,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       const staggerFovDip = -3.8 * stagger;
       const targetFov = currentSettings.reducedCameraMotion
         ? baseFov + staggerFovDip * 0.35
-        : baseFov +
-          Math.min(12, (kart.speed / 50) * 8 + (kart.boostTimer > 0 ? 4 : 0)) +
+: baseFov +
+          Math.min(
+            13.5,
+            (Math.abs(kart.speed) / 50) * 8 +
+              (kart.boostTimer > 0 ? 4 : 0) +
+              (kart.driftDir !== 0 ? driftBlend * 1.5 : 0),
+          ) +
           staggerFovDip;
       if (Math.abs(cam.fov - targetFov) > 0.1) {
         cam.fov += (targetFov - cam.fov) * Math.min(1, 10 * dt);
@@ -2221,6 +2230,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           pivot.rotation.z = suspension.camber;
         }
 
+        const kartInput =
+          kart.playerSlot === 0
+            ? inputRef.current
+            : kart.playerSlot === 1
+              ? input2Ref.current
+              : null;
+        const isBraking = kartInput?.brake ?? false;
+        const isAccelerating = kartInput
+          ? currentSettings.autoAccelerate ? !kartInput.brake : kartInput.throttle
+          : false;
+
         // Articulated Driver Arm, Shoulder, Gear-Shift & Impact Kinematics
         computeDriverArmPose(
           {
@@ -2230,6 +2250,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             wheelTiltX: 0.36,
             wheelRadius: 0.175,
             visualSteer: kart.visualSteer,
+            speed: kart.speed,
+            driftDir: kart.driftDir,
+            driftCharge: kart.driftCharge,
+            braking: isBraking,
+            accelerating: isAccelerating,
             gearShiftTimer: kart.gearShiftTimer,
             gearShiftDir: kart.gearShiftDir,
             hitSpinTimer: kart.hitSpinTimer,
@@ -2325,9 +2350,6 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
                 : '#22c55e',
         );
 
-        const isBraking =
-          (kart.playerSlot === 0 && inputRef.current.brake) ||
-          (kart.playerSlot === 1 && input2Ref.current.brake);
         rig.brakeMat.emissiveIntensity = isBraking ? 2.0 : 0.65;
 
         if (kart.isPlayer && currentSettings.smartSteering) {
