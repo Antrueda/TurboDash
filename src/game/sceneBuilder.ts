@@ -842,31 +842,7 @@ function buildBiomeScenery(
   // 2. Flowing River & Coastal Sea + Tropical Islands & Lighthouse
   const waterSet = getWaterMaps(track.biome, pbrOpts);
 
-  // Give the curved river the same calm blue identity as the coastal sea,
-  // while keeping its own texture instances so its flow never changes the
-  // normal map used by the planar-reflection water shader.
-  const riverMap = waterSet.map.clone();
-  // TubeGeometry U follows the river curve; V wraps around its cross-section.
-  riverMap.repeat.set(6, 3);
-  const riverNormalMap = waterSet.normalMap.clone();
-  riverNormalMap.repeat.set(6.5, 3.2);
-  const riverRoughnessMap = waterSet.roughnessMap.clone();
-  riverRoughnessMap.repeat.set(6, 3);
-
-  const waterMat = new THREE.MeshStandardMaterial({
-    map: riverMap,
-    normalMap: riverNormalMap,
-    roughnessMap: riverRoughnessMap,
-    normalScale: new THREE.Vector2(0.48, 0.48),
-    color: isNight ? '#91b1cf' : '#a8cbd8',
-    roughness: 0.92,
-    metalness: isNight ? 0.16 : 0.1,
-    emissive: isNight ? '#073c68' : '#07506b',
-    emissiveIntensity: isNight ? 0.16 : 0.055,
-  });
-  disposables.push(riverMap, riverNormalMap, riverRoughnessMap, waterMat);
-
-  // Build a shallow, terrain-integrated river channel instead of a flattened tube.
+  // Build a shallow, terrain-integrated river channel with a true water ribbon.
   const riverBedSet = getSurfaceMaps('sand', track.biome, pbrOpts);
   const riverBedMap = riverBedSet.map.clone();
   const riverBedNormalMap = riverBedSet.normalMap.clone();
