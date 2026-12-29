@@ -599,6 +599,7 @@ function buildBiomeScenery(
 
   const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
   const hasRiverChannel = landscapeStyle === 'coastal-river-valley';
+  const hasCoastline = track.biome === 'coastal_day' || track.biome === 'tropical_dawn';
   const tunnels: TunnelSectionDef[] = track.tunnels ?? [];
   const maxTrackExtent = samples.reduce(
     (max, sample) => Math.max(max, Math.abs(sample.x), Math.abs(sample.z)),
@@ -1177,7 +1178,6 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   disposables.push(riverNormalMap, waterMat);
 
   let coastalWater: Water | null = null;
-  const hasCoastline = track.biome === 'coastal_day' || track.biome === 'tropical_dawn';
   if (hasCoastline) {
     const sandSet = getSurfaceMaps('sand', track.biome, pbrOpts);
     const islandSet = getSurfaceMaps('island', track.biome, pbrOpts);
