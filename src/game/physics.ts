@@ -383,10 +383,32 @@ export function triggerKartItem(kart: KartSimState): { activated: ItemType | nul
   return { activated: used };
 }
 
+/**
+ * Speed-weighted chassis roll for balanced arcade handling. Steering leans the
+ * body into cornering load while drift charge adds a restrained rear-weight
+ * transfer. The body stays calm at low speed and while airborne.
+ */
+export function getKartVisualTiltTarget(
+  steerInput: number,
+  speed: number,
+  driftDir: number,
+  driftCharge: number,
+  airborne = false,
+): number {
+  if (airborne) return 0;
+  const speedBlend = Math.max(0, Math.min(1, Math.abs(speed) / 38));
+  const steer = Math.max(-1, Math.min(1, steerInput));
+  const driftBlend = Math.max(0, Math.min(1, driftCharge / 2));
+  const steeringLean = -steer * 0.13 * speedBlend;
+  const driftLean = -Math.sign(driftDir) * (0.045 + driftBlend * 0.055) * speedBlend;
+  return Math.max(-0.2, Math.min(0.2, steeringLean + driftLean));
+}
+
 export interface StepEvents {
   playerBoosted: boolean;
   playerJumped: boolean;
   playerLanded: boolean;
+  playerLandingImpact: number;
   playerHitHazard: boolean;
   playerHitWall: number;
   playerSurfaceChanged: KartSurfaceType | null;
@@ -416,6 +438,7 @@ export function stepRaceSimulation(
     playerBoosted: false,
     playerJumped: false,
     playerLanded: false,
+    playerLandingImpact: 0,
     playerHitHazard: false,
     playerHitWall: 0,
     playerSurfaceChanged: null,
@@ -838,6 +861,7 @@ export function stepRaceSimulation(
         kart.jumpY = rampFloorY;
         if (kart.airborne && kart.jumpVy < -4.0 && kart.isPlayer && !ambientDemo) {
           events.playerLanded = true;
+          events.playerLandingImpact = Math.max(0, Math.min(1, (-kart.jumpVy - 4) / 12));
         }
         kart.jumpVy = 0;
         kart.airborne = false;
@@ -862,8 +886,14 @@ export function stepRaceSimulation(
         : 0;
     const targetSteer = Math.max(-0.52, Math.min(0.52, steerInput * 0.5 + assistVisualTurn));
     kart.visualSteer += (targetSteer - kart.visualSteer) * Math.min(1, 12 * dt);
-    const targetTilt = -(steerInput * 0.16 + kart.driftDir * 0.12);
-    kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 10 * dt);
+    const targetTilt = getKartVisualTiltTarget(
+      steerInput,
+      kart.speed,
+      kart.driftDir,
+      kart.driftCharge,
+      kart.airborne,
+    );
+    kart.visualTilt += (targetTilt - kart.visualTilt) * Math.min(1, 8 * dt);
 
     // Check boost pads (only when close to track surface)
     if (kart.surfaceType === 'track' && kart.jumpY < 0.75) {
