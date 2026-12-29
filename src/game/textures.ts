@@ -224,125 +224,120 @@ interface SurfaceSpec {
 
 function getSurfaceSpec(kind: SurfaceKind, biome: TrackBiome): SurfaceSpec {
   const night = biome === 'starry_night';
+  const volcanic = biome === 'volcanic_dusk';
+  const snow = biome === 'alpine_snow';
+  const tropical = biome === 'tropical_dawn';
+
   switch (kind) {
     case 'terrain':
+      if (snow) return {
+        base: '#b8cbd8', light: '#edf6fc', dark: '#647f91', accent: '#ffffff',
+        speckle: 0.986, seed: 121, normalStrength: 8, normalScale: 1,
+        roughness: [0.78, 0.98], repeat: [22, 22],
+      };
+      if (volcanic) return {
+        base: '#493b3d', light: '#8a5145', dark: '#241f28', accent: '#fb923c',
+        speckle: 0.986, seed: 131, normalStrength: 13, normalScale: 1,
+        roughness: [0.88, 1.0], repeat: [22, 22],
+      };
+      if (tropical) return {
+        base: '#236c43', light: '#65a34a', dark: '#12462f', accent: '#fbbf24',
+        speckle: 0.982, seed: 137, normalStrength: 9, normalScale: 1,
+        roughness: [0.84, 1.0], repeat: [22, 22],
+      };
       return night
         ? {
-            base: '#0f1b38',
-            light: '#1e3a6e',
-            dark: '#0a1226',
-            accent: '#38bdf8',
-            speckle: 0.972,
-            seed: 41,
-            normalStrength: 11,
-            normalScale: 1,
-            roughness: [0.86, 1.0],
-            repeat: [22, 22],
+            base: '#0f1b38', light: '#1e3a6e', dark: '#0a1226', accent: '#38bdf8',
+            speckle: 0.972, seed: 41, normalStrength: 11, normalScale: 1,
+            roughness: [0.86, 1.0], repeat: [22, 22],
           }
         : {
-            base: '#4cb952',
-            light: '#84cc16',
-            dark: '#1e8a3c',
-            accent: '#fde68a',
-            speckle: 0.985,
-            seed: 17,
-            normalStrength: 10,
-            normalScale: 1,
-            roughness: [0.86, 1.0],
-            repeat: [22, 22],
+            base: '#4cb952', light: '#84cc16', dark: '#1e8a3c', accent: '#fde68a',
+            speckle: 0.985, seed: 17, normalStrength: 10, normalScale: 1,
+            roughness: [0.86, 1.0], repeat: [22, 22],
           };
     case 'water':
+      if (snow) return {
+        base: '#477c9c', light: '#c7e5f7', dark: '#1e4968',
+        seed: 149, normalStrength: 10, normalScale: 0.9,
+        roughness: [0.12, 0.28], repeat: [16, 16],
+      };
+      if (volcanic) return {
+        base: '#4c3441', light: '#c05c38', dark: '#241b2b',
+        seed: 151, normalStrength: 11, normalScale: 0.9,
+        roughness: [0.18, 0.36], repeat: [16, 16],
+      };
+      if (tropical) return {
+        base: '#087f8c', light: '#5eead4', dark: '#07566b',
+        seed: 157, normalStrength: 9, normalScale: 0.85,
+        roughness: [0.14, 0.3], repeat: [16, 16],
+      };
       return night
         ? {
-            base: '#08264c',
-            light: '#1d4f8c',
-            dark: '#04162e',
-            seed: 73,
-            normalStrength: 9,
-            normalScale: 0.85,
-            roughness: [0.2, 0.34],
-            repeat: [16, 16],
+            base: '#08264c', light: '#1d4f8c', dark: '#04162e',
+            seed: 73, normalStrength: 9, normalScale: 0.85,
+            roughness: [0.2, 0.34], repeat: [16, 16],
           }
         : {
-            base: '#0284c7',
-            light: '#7dd3fc',
-            dark: '#0b5f9e',
-            seed: 53,
-            normalStrength: 9,
-            normalScale: 0.85,
-            roughness: [0.16, 0.3],
-            repeat: [16, 16],
+            base: '#0284c7', light: '#7dd3fc', dark: '#0b5f9e',
+            seed: 53, normalStrength: 9, normalScale: 0.85,
+            roughness: [0.16, 0.3], repeat: [16, 16],
           };
     case 'sand':
       return {
-        base: '#fde68a',
-        light: '#fef3c7',
-        dark: '#e9c77a',
-        seed: 61,
-        normalStrength: 6,
-        normalScale: 0.8,
-        roughness: [0.9, 1.0],
-        repeat: [2, 40],
+        base: volcanic ? '#8c5b45' : snow ? '#dbe7ed' : tropical ? '#e7c27a' : '#fde68a',
+        light: volcanic ? '#c18a62' : snow ? '#ffffff' : tropical ? '#f7df9c' : '#fef3c7',
+        dark: volcanic ? '#563e3a' : snow ? '#8ca5b3' : tropical ? '#b58d54' : '#e9c77a',
+        seed: 61, normalStrength: 6, normalScale: 0.8,
+        roughness: [0.9, 1.0], repeat: [2, 40],
       };
     case 'island':
       return {
-        base: '#16a34a',
-        light: '#22c55e',
-        dark: '#0f7a37',
-        seed: 83,
-        normalStrength: 9,
-        normalScale: 0.9,
-        roughness: [0.86, 1.0],
-        repeat: [3, 3],
+        base: snow ? '#e2edf3' : volcanic ? '#3b353a' : tropical ? '#19734a' : '#16a34a',
+        light: snow ? '#ffffff' : volcanic ? '#7c5145' : tropical ? '#4d9b48' : '#22c55e',
+        dark: snow ? '#91a9b5' : volcanic ? '#211f29' : tropical ? '#0f5132' : '#0f7a37',
+        seed: 83, normalStrength: 9, normalScale: 0.9,
+        roughness: [0.86, 1.0], repeat: [3, 3],
       };
     case 'rock':
+      if (snow) return {
+        base: '#657d8c', light: '#c9d9e2', dark: '#344b5b', accent: '#ffffff',
+        speckle: 0.994, seed: 163, normalStrength: 15, normalScale: 1.1,
+        roughness: [0.82, 0.99], repeat: [8, 8],
+      };
+      if (volcanic) return {
+        base: '#514045', light: '#a45f48', dark: '#241f27', accent: '#fb923c',
+        speckle: 0.994, seed: 167, normalStrength: 17, normalScale: 1.1,
+        roughness: [0.88, 1.0], repeat: [8, 8],
+      };
+      if (tropical) return {
+        base: '#526b4c', light: '#9aa66b', dark: '#293e35', accent: '#65a30d',
+        speckle: 0.994, seed: 173, normalStrength: 14, normalScale: 1.1,
+        roughness: [0.84, 1.0], repeat: [8, 8],
+      };
       return night
         ? {
-            base: '#34415d',
-            light: '#8290a8',
-            dark: '#1a2439',
-            accent: '#60a5fa',
-            speckle: 0.994,
-            seed: 97,
-            normalStrength: 15,
-            normalScale: 1.1,
-            roughness: [0.82, 0.99],
-            repeat: [8, 8],
+            base: '#34415d', light: '#8290a8', dark: '#1a2439', accent: '#60a5fa',
+            speckle: 0.994, seed: 97, normalStrength: 15, normalScale: 1.1,
+            roughness: [0.82, 0.99], repeat: [8, 8],
           }
         : {
-            base: '#6b716c',
-            light: '#a2a08f',
-            dark: '#414d4d',
-            accent: '#d6c4a0',
-            speckle: 0.994,
-            seed: 107,
-            normalStrength: 15,
-            normalScale: 1.1,
-            roughness: [0.84, 1.0],
-            repeat: [8, 8],
+            base: '#6b716c', light: '#a2a08f', dark: '#414d4d', accent: '#d6c4a0',
+            speckle: 0.994, seed: 107, normalStrength: 15, normalScale: 1.1,
+            roughness: [0.84, 1.0], repeat: [8, 8],
           };
     case 'track':
     default:
       return night
         ? {
-            base: '#c2410c',
-            light: '#ff6b1a',
-            dark: '#7c2d12',
-            seed: 29,
-            normalStrength: 12,
-            normalScale: 0.9,
-            roughness: [0.8, 1.0],
-            repeat: [1, 1],
+            base: '#c2410c', light: '#ff6b1a', dark: '#7c2d12',
+            seed: 29, normalStrength: 12, normalScale: 0.9,
+            roughness: [0.8, 1.0], repeat: [1, 1],
           }
         : {
-            base: '#dc4405',
-            light: '#ff781f',
-            dark: '#9a3412',
-            seed: 23,
-            normalStrength: 12,
-            normalScale: 0.9,
-            roughness: [0.8, 1.0],
-            repeat: [1, 1],
+            base: '#dc4405', light: '#ff781f', dark: '#9a3412',
+            seed: 23, normalStrength: 12, normalScale: 0.9,
+            roughness: [0.8, 1.0], repeat: [1, 1],
           };
   }
 }
@@ -394,7 +389,15 @@ function buildTrackAlbedoCanvas(biome: TrackBiome, size: number): HTMLCanvasElem
   ctx.fillRect(14, 0, 12, 512);
   ctx.fillRect(486, 0, 12, 512);
 
-  ctx.fillStyle = biome === 'starry_night' ? '#38bdf8' : '#0284c7';
+  const rumbleAccent =
+    biome === 'starry_night' || biome === 'alpine_snow'
+      ? '#38bdf8'
+      : biome === 'volcanic_dusk'
+        ? '#fb923c'
+        : biome === 'tropical_dawn'
+          ? '#34d399'
+          : '#0284c7';
+  ctx.fillStyle = rumbleAccent;
   ctx.fillRect(28, 0, 11, 512);
   ctx.fillRect(473, 0, 11, 512);
 
@@ -852,6 +855,20 @@ export function getEnvironmentTexture(biome: TrackBiome): THREE.Texture {
   if (cached) return cached;
   const canvas =
     biome === 'starry_night' ? buildNightEnvironmentCanvas() : buildDayEnvironmentCanvas();
+  if (biome !== 'coastal_day' && biome !== 'starry_night') {
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const tint =
+        biome === 'volcanic_dusk' ? 'rgba(157, 54, 37, 0.3)' :
+        biome === 'alpine_snow' ? 'rgba(173, 211, 237, 0.32)' :
+        'rgba(22, 125, 83, 0.24)';
+      ctx.save();
+      ctx.globalCompositeOperation = 'color';
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.name = `env-equirect-${biome}`;
   tex.colorSpace = THREE.SRGBColorSpace;
