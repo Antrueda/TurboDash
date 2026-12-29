@@ -136,7 +136,8 @@ export function buildRiverBedGeometry(
 
       positions.push(x, channelY + 0.018, z);
       uvs.push(travelled / 24, column / (columns - 1));
-      colors.push(1, 1, 1, opacity);
+      const bankEdgeFade = 1 - smoothstep(16, RIVER_BANK_HALF_WIDTH, distance);
+      colors.push(1, 1, 1, opacity * bankEdgeFade);
     }
   }
 
