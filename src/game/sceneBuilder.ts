@@ -1473,89 +1473,174 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   group.add(roadsidePosts, roadsideLights);
   disposables.push(markerGeo, markerMat, markerGlowGeo, markerGlowMat);
 
-  // Coastal Palm Trees along the beach (day) OR Glowing Starlight Crystals (night)
-  if (!isNight) {
-    const palmPositions: Array<[number, number]> = [
-      [98, -95], [102, -55], [97, -15], [103, 25], [99, 68], [101, 108],
-    ];
+  // Biome-specific scenery silhouettes, instanced to keep draw calls low.
+  if (track.biome === 'coastal_day' || track.biome === 'tropical_dawn') {
     const palmEntries: Array<{ x: number; z: number; lean: number }> = [];
-    palmPositions.forEach(([px, pz], idx) => {
-      if (!isClearOfTrack(px, pz, track.halfWidth + 7)) return;
-      palmEntries.push({ x: px, z: pz, lean: (idx % 2 === 0 ? 1 : -1) * 0.12 });
-    });
+    const count = track.biome === 'tropical_dawn' ? 34 : 18;
+    for (let idx = 0; idx < count; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 145 + (idx % 5) * 24;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 10)) continue;
+      palmEntries.push({ x, z, lean: (idx % 2 === 0 ? 1 : -1) * 0.12 });
+    }
     if (palmEntries.length > 0) {
-      const pTrunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
-      const pTrunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
+      const trunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 8.5, 8);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
       const frondGeo = new THREE.ConeGeometry(1.1, 4.8, 5);
       frondGeo.rotateX(Math.PI * 0.42);
-      const frondMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.65 });
-
-      const trunkMesh = new THREE.InstancedMesh(pTrunkGeo, pTrunkMat, palmEntries.length);
-      const frondMesh = new THREE.InstancedMesh(frondGeo, frondMat, palmEntries.length * 5);
-
-      let frondIdx = 0;
-      palmEntries.forEach((p, idx) => {
-        dummy.position.set(p.x, 4.2, p.z);
-        dummy.rotation.set(0, 0, p.lean);
+      const frondMat = new THREE.MeshStandardMaterial({
+        color: track.biome === 'tropical_dawn' ? '#16834b' : '#22c55e',
+        roughness: 0.65,
+      });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmEntries.length);
+      const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmEntries.length * 5);
+      let frondIndex = 0;
+      palmEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + 4.2, entry.z);
+        dummy.rotation.set(0, 0, entry.lean);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        trunkMesh.setMatrixAt(idx, dummy.matrix);
-
+        trunks.setMatrixAt(idx, dummy.matrix);
         for (let f = 0; f < 5; f++) {
-          const a = (f / 5) * Math.PI * 2;
-          dummy.position.set(p.x + Math.cos(a) * 1.8, 8.2, p.z + Math.sin(a) * 1.8);
-          dummy.rotation.set(0, -a + Math.PI / 2, 0);
+          const angle = (f / 5) * Math.PI * 2;
+          dummy.position.set(entry.x + Math.cos(angle) * 1.8, groundY + 8.2, entry.z + Math.sin(angle) * 1.8);
+          dummy.rotation.set(0, -angle + Math.PI / 2, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          frondMesh.setMatrixAt(frondIdx++, dummy.matrix);
+          fronds.setMatrixAt(frondIndex++, dummy.matrix);
         }
       });
-
-      [trunkMesh, frondMesh].forEach((m) => {
-        m.instanceMatrix.needsUpdate = true;
-        m.computeBoundingSphere();
-        m.castShadow = !isSoftwareGl;
-        m.receiveShadow = true;
-        group.add(m);
+      [trunks, fronds].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        group.add(mesh);
       });
-      disposables.push(pTrunkGeo, pTrunkMat, frondGeo, frondMat);
+      disposables.push(trunkGeo, trunkMat, frondGeo, frondMat);
+    }
+  } else if (track.biome === 'alpine_snow') {
+    const treeEntries: Array<{ x: number; z: number; height: number }> = [];
+    for (let idx = 0; idx < 64; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 150 + (idx % 8) * 17;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 12)) continue;
+      treeEntries.push({ x, z, height: 6 + (idx % 5) * 1.4 });
+    }
+    if (treeEntries.length > 0) {
+      const trunkGeo = new THREE.CylinderGeometry(0.28, 0.48, 1, 7);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#634a3d', roughness: 0.9 });
+      const pineGeo = new THREE.ConeGeometry(1, 1, 7);
+      const pineMat = new THREE.MeshStandardMaterial({ color: '#28536a', roughness: 0.88 });
+      const snowMat = new THREE.MeshStandardMaterial({ color: '#e7f4fb', roughness: 0.82 });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeEntries.length);
+      const pines = new THREE.InstancedMesh(pineGeo, pineMat, treeEntries.length);
+      const snowCaps = new THREE.InstancedMesh(pineGeo, snowMat, treeEntries.length);
+      treeEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + entry.height * 0.22, entry.z);
+        dummy.scale.set(1, entry.height * 0.44, 1);
+        dummy.rotation.set(0, idx * 0.37, 0);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(idx, dummy.matrix);
+        dummy.position.set(entry.x, groundY + entry.height * 0.53, entry.z);
+        dummy.scale.set(2.2, entry.height * 0.78, 2.2);
+        dummy.updateMatrix();
+        pines.setMatrixAt(idx, dummy.matrix);
+        dummy.position.y = groundY + entry.height * 0.68;
+        dummy.scale.set(1.55, entry.height * 0.55, 1.55);
+        dummy.updateMatrix();
+        snowCaps.setMatrixAt(idx, dummy.matrix);
+      });
+      [trunks, pines, snowCaps].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      });
+      disposables.push(trunkGeo, trunkMat, pineGeo, pineMat, snowMat);
+    }
+  } else if (track.biome === 'volcanic_dusk') {
+    const basaltEntries: Array<{ x: number; z: number; height: number; radius: number }> = [];
+    for (let idx = 0; idx < 58; idx++) {
+      const angle = idx * 2.399963;
+      const radius = 152 + (idx % 7) * 19;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 13)) continue;
+      basaltEntries.push({
+        x, z,
+        height: 7 + (idx % 6) * 2.2,
+        radius: 1.4 + (idx % 3) * 0.35,
+      });
+    }
+    if (basaltEntries.length > 0) {
+      const basaltGeo = new THREE.CylinderGeometry(0.42, 1, 1, 6);
+      const basaltMat = new THREE.MeshStandardMaterial({ color: '#594047', roughness: 0.94, metalness: 0.08 });
+      const glowGeo = new THREE.ConeGeometry(0.34, 1, 6);
+      const glowMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
+      const basalt = new THREE.InstancedMesh(basaltGeo, basaltMat, basaltEntries.length);
+      const glow = new THREE.InstancedMesh(glowGeo, glowMat, basaltEntries.length);
+      basaltEntries.forEach((entry, idx) => {
+        const groundY = terrainHeightAt(entry.x, entry.z);
+        dummy.position.set(entry.x, groundY + entry.height * 0.5, entry.z);
+        dummy.scale.set(entry.radius, entry.height, entry.radius);
+        dummy.rotation.set(0, idx * 0.83, 0);
+        dummy.updateMatrix();
+        basalt.setMatrixAt(idx, dummy.matrix);
+        dummy.position.y = groundY + entry.height * 0.92;
+        dummy.scale.set(entry.radius * 0.22, entry.height * 0.12, entry.radius * 0.22);
+        dummy.updateMatrix();
+        glow.setMatrixAt(idx, dummy.matrix);
+      });
+      [basalt, glow].forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = !isSoftwareGl;
+        group.add(mesh);
+      });
+      disposables.push(basaltGeo, basaltMat, glowGeo, glowMat);
     }
   } else {
-    // Glowing Starlight Crystals around the night open field
+    // Glowing Starlight Crystals around the night open field.
     const crystalCoords: Array<[number, number, number, string]> = [];
     const crystalPalette = ['#38bdf8', '#a78bfa', '#22d3ee', '#f472b6'];
-    for (let i = 0; i < 42; i++) {
-      const a = i * 2.17;
-      const rad = 36 + Math.sqrt(i) * 17;
-      const cx = Math.cos(a) * rad;
-      const cz = Math.sin(a) * rad;
-      if (!isClearOfTrack(cx, cz, track.halfWidth + 8)) continue;
-      if (Math.abs((cz - 0.55 * cx) - 10) < 16) continue;
-      crystalCoords.push([cx, cz, 1.0 + (i % 4) * 0.45, crystalPalette[i % crystalPalette.length]]);
+    for (let idx = 0; idx < 42; idx++) {
+      const angle = idx * 2.17;
+      const radius = 36 + Math.sqrt(idx) * 17;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!isClearOfTrack(x, z, track.halfWidth + 8)) continue;
+      if (Math.abs((z - 0.55 * x) - 10) < 16) continue;
+      crystalCoords.push([x, z, 1 + (idx % 4) * 0.45, crystalPalette[idx % crystalPalette.length]]);
     }
     if (crystalCoords.length > 0) {
-      const crysGeo = new THREE.ConeGeometry(0.95, 4.2, 6);
-      const crysMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: '#38bdf8',
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-        metalness: 0.3,
+      const crystalGeo = new THREE.ConeGeometry(0.95, 4.2, 6);
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, emissive: '#38bdf8', emissiveIntensity: 0.65,
+        roughness: 0.2, metalness: 0.3,
       });
-      const crysMesh = new THREE.InstancedMesh(crysGeo, crysMat, crystalCoords.length);
-      crystalCoords.forEach(([cx, cz, s, col], i) => {
-        dummy.position.set(cx, 2.0 * s, cz);
-        dummy.rotation.set(0.08 * ((i % 3) - 1), i * 0.9, 0.08 * ((i % 2) - 0.5));
-        dummy.scale.set(s, s, s);
+      const crystals = new THREE.InstancedMesh(crystalGeo, crystalMat, crystalCoords.length);
+      crystalCoords.forEach(([x, z, scale, color], idx) => {
+        const groundY = terrainHeightAt(x, z);
+        dummy.position.set(x, groundY + 2 * scale, z);
+        dummy.rotation.set(0.08 * ((idx % 3) - 1), idx * 0.9, 0.08 * ((idx % 2) - 0.5));
+        dummy.scale.set(scale, scale, scale);
         dummy.updateMatrix();
-        crysMesh.setMatrixAt(i, dummy.matrix);
-        crysMesh.setColorAt(i, tmpColor.set(col));
+        crystals.setMatrixAt(idx, dummy.matrix);
+        crystals.setColorAt(idx, tmpColor.set(color));
       });
-      crysMesh.instanceMatrix.needsUpdate = true;
-      if (crysMesh.instanceColor) crysMesh.instanceColor.needsUpdate = true;
-      crysMesh.computeBoundingSphere();
-      group.add(crysMesh);
-      disposables.push(crysGeo, crysMat);
+      crystals.instanceMatrix.needsUpdate = true;
+      if (crystals.instanceColor) crystals.instanceColor.needsUpdate = true;
+      crystals.computeBoundingSphere();
+      group.add(crystals);
+      disposables.push(crystalGeo, crystalMat);
     }
   }
 
