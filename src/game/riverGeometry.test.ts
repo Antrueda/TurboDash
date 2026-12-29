@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  getDistanceToRiverPath,
+  getRiverChannelInfluence,
+  getRiverChannelTerrainHeight,
+  getRiverMouthOpacity,
+  getRiverWidthScale,
+  RIVER_BED_TARGET_Y,
+} from './riverGeometry';
+
+const path = [
+  { x: -10, z: 0 },
+  { x: 0, z: 0 },
+  { x: 10, z: 0 },
+];
+
+test('river channel has a depressed bed and smooth outer banks', () => {
+  assert.equal(getRiverChannelInfluence(0), 1);
+  assert.ok(getRiverChannelInfluence(16) > 0);
+  assert.equal(getRiverChannelInfluence(30), 0);
+  assert.equal(getRiverChannelTerrainHeight(0, 0, 0), RIVER_BED_TARGET_Y);
+  assert.ok(getRiverChannelTerrainHeight(0, 0, 16) < 0);
+});
+
+test('river channel blends back into the daytime coast', () => {
+  const inland = getRiverChannelTerrainHeight(0, 40, 0, false);
+  const shoreline = getRiverChannelTerrainHeight(0, 105, 0, false);
+  const sea = getRiverChannelTerrainHeight(0, 140, 0, false);
+
+  assert.equal(inland, RIVER_BED_TARGET_Y);
+  assert.ok(shoreline > RIVER_BED_TARGET_Y);
+  assert.equal(sea, 0);
+});
+
+test('night river channel fades near the outer edge instead of the daytime shore', () => {
+  assert.equal(getRiverChannelTerrainHeight(0, 100, 0, true), RIVER_BED_TARGET_Y);
+  assert.equal(getRiverChannelTerrainHeight(0, 280, 0, true), 0);
+});
+
+test('river polyline distance is measured in the XZ plane', () => {
+  assert.equal(getDistanceToRiverPath(0, 5, path), 5);
+  assert.equal(getDistanceToRiverPath(15, 0, path), 5);
+});
+
+test('river mouth widens and fades into the coastal sea', () => {
+  assert.ok(getRiverWidthScale(0.95) > getRiverWidthScale(0.2));
+  assert.equal(getRiverMouthOpacity(0.5), 1);
+  assert.equal(getRiverMouthOpacity(1), 0);
+});
+
+test('river channel geometry builders return indexed buffer geometry', () => {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-20, 0, 0),
+    new THREE.Vector3(0, 0, 10),
+    new THREE.Vector3(20, 0, 0),
+  ]);
+  const {
+    buildRiverBedGeometry,
+    buildRiverSurfaceGeometry,
+  } = require('./riverGeometry') as typeof import('./riverGeometry');
+
+  const bed = buildRiverBedGeometry(curve, () => 0, 16);
+  const surface = buildRiverSurfaceGeometry(curve, 16);
+
+  assert.ok(bed.index && bed.attributes.position.count > 0);
+  assert.equal(bed.attributes.color.itemSize, 4);
+  assert.ok(surface.index && surface.attributes.position.count > 0);
+  assert.equal(surface.attributes.color.itemSize, 4);
+
+  bed.dispose();
+  surface.dispose();
+});
