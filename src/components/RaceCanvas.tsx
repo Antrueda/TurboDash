@@ -34,6 +34,8 @@ import {
   HudSnapshot,
   InputState,
   KartPreset,
+  ItemType,
+  KartSimState,
   PlayerHudSummary,
   PlayMode,
   TrackDef,
@@ -424,6 +426,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     }));
     let particleCursor = 0;
     const boostTrailCooldowns = new Map<string, number>();
+    const itemVisualStates = new Map<string, { item: ItemType; charges: number }>();
+    let itemVisualsPrimed = false;
 
     function spawnParticle(
       x: number,
@@ -536,6 +540,134 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           0.2 + strength * 0.1,
           true,
         );
+      }
+    }
+
+    function spawnItemBurst(kart: KartSimState, item: ItemType, action: 'pickup' | 'use') {
+      if (item === 'none') return;
+      const sample = sampleTrackAtS(activeTrack, kart.s);
+      const palette =
+        item === 'turbo'
+          ? ['#38bdf8', '#e0f2fe', '#0ea5e9']
+          : item === 'triple_boost'
+            ? ['#fb923c', '#facc15', '#fff7ed']
+            : ['#facc15', '#f472b6', '#a78bfa'];
+
+      if (action === 'pickup') {
+        spawnSmoke(kart.worldX, kart.worldY + 0.65, kart.worldZ, 0, 0.9, 0, palette[0], 0.72, 0.42);
+        for (let i = 0; i < 12; i++) {
+          const angle = (i / 12) * Math.PI * 2;
+          const speed = 2.5 + Math.random() * 2.1;
+          spawnParticle(
+            kart.worldX + Math.cos(angle) * 0.22,
+            kart.worldY + 0.7,
+            kart.worldZ + Math.sin(angle) * 0.22,
+            Math.cos(angle) * speed,
+            1.5 + Math.random() * 2.2,
+            Math.sin(angle) * speed,
+            palette[i % palette.length],
+            0.32 + Math.random() * 0.08,
+            i % 3 === 0,
+          );
+        }
+        return;
+      }
+
+      if (item === 'turbo') {
+        // A concentrated cyan burst that stretches backward with the kart's motion.
+        for (let i = 0; i < 14; i++) {
+          const side = (Math.random() - 0.5) * 1.35;
+          const trailSpeed = 4.5 + Math.random() * 4.2;
+          spawnParticle(
+            kart.worldX - sample.tx * 1.05 + sample.rx * side,
+            kart.worldY + 0.35 + Math.random() * 0.55,
+            kart.worldZ - sample.tz * 1.05 + sample.rz * side,
+            -sample.tx * trailSpeed + sample.rx * (Math.random() - 0.5) * 2.4,
+            0.7 + Math.random() * 1.7,
+            -sample.tz * trailSpeed + sample.rz * (Math.random() - 0.5) * 2.4,
+            palette[i % palette.length],
+            0.24 + Math.random() * 0.08,
+            true,
+          );
+        }
+      } else if (item === 'triple_boost') {
+        // Three separate exhaust pulses make each remaining charge visually distinct.
+        for (let pulse = 0; pulse < 3; pulse++) {
+          const sideOffset = (pulse - 1) * 0.72;
+          for (let i = 0; i < 5; i++) {
+            const side = sideOffset + (Math.random() - 0.5) * 0.34;
+            const trailSpeed = 3.5 + Math.random() * 4.5;
+            spawnParticle(
+              kart.worldX - sample.tx * (0.9 + pulse * 0.22) + sample.rx * side,
+              kart.worldY + 0.32 + Math.random() * 0.4,
+              kart.worldZ - sample.tz * (0.9 + pulse * 0.22) + sample.rz * side,
+              -sample.tx * trailSpeed + sample.rx * (Math.random() - 0.5) * 1.6,
+              0.9 + Math.random() * 1.7,
+              -sample.tz * trailSpeed + sample.rz * (Math.random() - 0.5) * 1.6,
+              palette[(pulse + i) % palette.length],
+              0.25 + Math.random() * 0.07,
+              true,
+            );
+          }
+        }
+        spawnSmoke(
+          kart.worldX - sample.tx * 0.8,
+          kart.worldY + 0.35,
+          kart.worldZ - sample.tz * 0.8,
+          0,
+          0.65,
+          0,
+          palette[0],
+          0.66,
+          0.38,
+        );
+      } else {
+        // Star activation radiates a bright, multicolour halo around the kart.
+        spawnSmoke(kart.worldX, kart.worldY + 0.75, kart.worldZ, 0, 1.2, 0, palette[0], 1.05, 0.5);
+        for (let i = 0; i < 22; i++) {
+          const angle = (i / 22) * Math.PI * 2;
+          const speed = 3.2 + Math.random() * 3.4;
+          spawnParticle(
+            kart.worldX + Math.cos(angle) * 0.45,
+            kart.worldY + 0.75 + (Math.random() - 0.5) * 0.55,
+            kart.worldZ + Math.sin(angle) * 0.45,
+            Math.cos(angle) * speed,
+            1.4 + Math.random() * 3.2,
+            Math.sin(angle) * speed,
+            palette[i % palette.length],
+            0.35 + Math.random() * 0.1,
+            true,
+          );
+        }
+      }
+    }
+
+    function updateItemVisualEffects() {
+      if (!itemVisualsPrimed) {
+        itemVisualStates.clear();
+        for (const kart of raceState.karts) {
+          itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
+        }
+        itemVisualsPrimed = true;
+        return;
+      }
+
+      for (const kart of raceState.karts) {
+        const previous = itemVisualStates.get(kart.id);
+        if (previous) {
+          if (previous.item === 'none' && kart.item !== 'none') {
+            spawnItemBurst(kart, kart.item, 'pickup');
+          } else if (
+            previous.item !== 'none' &&
+            (kart.itemCharges < previous.charges || kart.item === 'none')
+          ) {
+            spawnItemBurst(kart, previous.item, 'use');
+          } else if (previous.item !== 'none' && kart.item !== 'none' && previous.item !== kart.item) {
+            spawnItemBurst(kart, previous.item, 'use');
+            spawnItemBurst(kart, kart.item, 'pickup');
+          }
+        }
+        itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
       }
     }
 
@@ -1059,6 +1191,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
       if (needRebuildKarts) {
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        itemVisualsPrimed = false;
       }
 
       const blend = isSoftwareGl ? 1 : Math.min(1, 14 * dt);
@@ -1223,6 +1357,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         activeTrack = resolveActiveTrack();
         rebuildTrackScene(activeTrack);
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
         resetCameraAnchors();
@@ -1257,6 +1393,8 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         lastPlayMode = mode;
         lastRunId = runIdRef.current;
         raceState = createStateForMode();
+        itemVisualStates.clear();
+        itemVisualsPrimed = false;
         applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
         finishReported = false;
         prevOnlineCountdownInt = 3;
@@ -1446,6 +1584,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       } else if (currentPhase === 'gameover') {
         stepRaceSimulation(raceState, inputRef.current, currentSettings, dt, true);
+      }
+
+      if (currentPhase === 'playing') {
+        updateItemVisualEffects();
       }
 
       applyWeatherAtmosphere(activeTrack, raceState.rainIntensity, raceState.fogIntensity);
