@@ -5,6 +5,7 @@ import type {
   InputState,
   ItemType,
   KartPreset,
+  KartSurfaceType,
   KartSimState,
   RaceState,
   SpeedClass,
@@ -17,12 +18,145 @@ import {
   getWeatherPhysics,
   resolveWeatherAtTime,
 } from './weather.ts';
+import {
+  COASTAL_WATER_LEVEL,
+  getRiverChannelTerrainHeight,
+  getRiverSurfaceProfileAt,
+  RIVER_WATER_LEVEL,
+} from './riverGeometry';
+import { sampleTrackAwareTerrainHeight } from './terrain';
 
 export interface SpeedParams {
   maxSpeed: number;
   accel: number;
   boostBonus: number;
   aiBaseSpeed: number;
+}
+
+export const TRACK_RAIL_CLEARANCE = 0.98;
+export const TERRAIN_DRIVE_LIMIT = 120;
+
+export interface KartSurfaceSample {
+  type: KartSurfaceType;
+  depth: number;
+  groundY: number;
+}
+
+/** Surface-dependent speed, acceleration, grip and rolling resistance. */
+export function getKartSurfaceResponse(surface: KartSurfaceType, waterDepth = 0) {
+  switch (surface) {
+    case 'grass':
+      return {
+        topSpeedMultiplier: 0.74,
+        accelerationMultiplier: 0.72,
+        handlingMultiplier: 0.82,
+        slipMultiplier: 1.22,
+        coastDrag: 0.55,
+      };
+    case 'sand':
+      return {
+        topSpeedMultiplier: 0.6,
+        accelerationMultiplier: 0.58,
+        handlingMultiplier: 0.7,
+        slipMultiplier: 1.48,
+        coastDrag: 1.15,
+      };
+    case 'water': {
+      const depth = Math.max(0, Math.min(2.6, waterDepth));
+      return {
+        topSpeedMultiplier: Math.max(0.38, 0.67 - depth * 0.12),
+        accelerationMultiplier: Math.max(0.42, 0.62 - depth * 0.08),
+        handlingMultiplier: 0.68,
+        slipMultiplier: 1.7,
+        coastDrag: 1.8 + depth * 0.8,
+      };
+    }
+    default:
+      return {
+        topSpeedMultiplier: 1,
+        accelerationMultiplier: 1,
+        handlingMultiplier: 1,
+        slipMultiplier: 1,
+        coastDrag: 0,
+      };
+  }
+}
+
+/**
+ * Samples the physical surface outside the guardrail. The track stays the
+ * preferred driving surface; off-road height follows the same procedural
+ * terrain and river channel as the rendered scenery.
+ */
+export function sampleKartSurface(
+  track: TrackDef,
+  worldX: number,
+  worldZ: number,
+  lateral: number,
+  safeHalfWidth = track.halfWidth - 1.15,
+): KartSurfaceSample {
+  if (Math.abs(lateral) <= track.halfWidth + 1.0) {
+    return { type: 'track', depth: 0, groundY: 0 };
+  }
+
+  const isNight = track.biome === 'starry_night';
+  const landscapeStyle = track.landscapeStyle ?? (isNight ? 'misty-highlands' : 'green-meadow');
+  const hasRiver = landscapeStyle === 'coastal-river-valley';
+  const river = hasRiver ? getRiverSurfaceProfileAt(worldX, worldZ) : null;
+  const isCoastal = !isNight && track.biome === 'coastal_day';
+  const inSea = isCoastal && worldX >= 100 && worldX <= 350 && Math.abs(worldZ) <= 290;
+  const inRiver = !!river && river.distance <= river.waterHalfWidth + 1.4;
+  const onRiverBank = !!river && river.distance <= river.bankHalfWidth + 3.5;
+  const onBeach = isCoastal &&
+    (landscapeStyle === 'coastal-river-valley' || landscapeStyle === 'coastal-cliffs') &&
+    worldX >= 76 && worldX <= 122;
+
+  let type: KartSurfaceType = 'grass';
+  let depth = 0;
+  if (inRiver || inSea) {
+    type = 'water';
+    depth = inRiver ? river!.depth : 2.4;
+  } else if (onRiverBank || onBeach) {
+    type = 'sand';
+  }
+
+  const terrainOptions = {
+    isNight,
+    landscapeStyle,
+    trackSamples: track.samples,
+    trackHalfWidth: track.halfWidth,
+  };
+  let groundY = sampleTrackAwareTerrainHeight(worldX, worldZ, terrainOptions);
+  if (river) {
+    groundY = getRiverChannelTerrainHeight(groundY, worldX, river.distance, isNight);
+  }
+
+  if (type === 'water') {
+    // Kart wheels and lower chassis dip into the water, but the vehicle keeps
+    // enough buoyancy to remain visible and controllable while crossing.
+    const waterLevel = inRiver ? RIVER_WATER_LEVEL : COASTAL_WATER_LEVEL;
+    groundY = waterLevel - Math.min(0.72, 0.18 + depth * 0.2);
+  }
+
+  // Avoid an accidental unbounded escape in the simulation's track-relative
+  // coordinate frame; the edge is still terrain, not an invisible hard wall.
+  if (Math.abs(worldX) > TERRAIN_DRIVE_LIMIT || Math.abs(worldZ) > TERRAIN_DRIVE_LIMIT) {
+    type = 'grass';
+    depth = 0;
+    groundY = sampleTrackAwareTerrainHeight(worldX, worldZ, terrainOptions);
+  }
+
+  return { type, depth, groundY };
+}
+
+export function canKartCrossTrackRail(
+  previousLateral: number,
+  nextLateral: number,
+  safeHalfWidth: number,
+  jumpY: number,
+): boolean {
+  const crossedRight = previousLateral <= safeHalfWidth && nextLateral > safeHalfWidth;
+  const crossedLeft = previousLateral >= -safeHalfWidth && nextLateral < -safeHalfWidth;
+  return (crossedRight || crossedLeft) && jumpY >= TRACK_RAIL_CLEARANCE;
 }
 
 export function getSpeedParams(speedClass: SpeedClass): SpeedParams {
@@ -153,6 +287,9 @@ export function createInitialRaceState(
       gearShiftTimer: 0,
       gearShiftDir: 1,
       impactSide: 0,
+      surfaceType: 'track',
+      waterDepth: 0,
+      surfaceGroundY: sample.y + sample.ry * startLat,
     });
   }
 
@@ -235,6 +372,7 @@ export interface StepEvents {
   playerLanded: boolean;
   playerHitHazard: boolean;
   playerHitWall: number;
+  playerSurfaceChanged: KartSurfaceType | null;
   playerPickedItem: ItemType | null;
   playerUsedItem: ItemType | null;
   playerLapCompleted: number | null;
@@ -263,6 +401,7 @@ export function stepRaceSimulation(
     playerLanded: false,
     playerHitHazard: false,
     playerHitWall: 0,
+    playerSurfaceChanged: null,
     playerPickedItem: null,
     playerUsedItem: null,
     playerLapCompleted: null,
