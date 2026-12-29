@@ -423,6 +423,7 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       streak: false,
     }));
     let particleCursor = 0;
+    const boostTrailCooldowns = new Map<string, number>();
 
     function spawnParticle(
       x: number,
@@ -501,6 +502,41 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       s.maxLife = maxLife;
       s.baseScale = baseScale;
       s.color = color;
+    }
+
+    function spawnImpactBurst(
+      x: number,
+      y: number,
+      z: number,
+      intensity: number,
+      color: string,
+    ) {
+      const strength = Math.min(1, Math.max(0.2, intensity));
+      spawnSmoke(
+        x,
+        y,
+        z,
+        (Math.random() - 0.5) * 1.8,
+        0.75 + strength * 1.45,
+        (Math.random() - 0.5) * 1.8,
+        color,
+        0.62 + strength * 0.42,
+        0.42 + strength * 0.12,
+      );
+      const sparkCount = 5 + Math.round(strength * 5);
+      for (let i = 0; i < sparkCount; i++) {
+        spawnParticle(
+          x + (Math.random() - 0.5) * 0.55,
+          y + (Math.random() - 0.5) * 0.35,
+          z + (Math.random() - 0.5) * 0.55,
+          (Math.random() - 0.5) * (5 + strength * 3),
+          1.8 + Math.random() * (2.4 + strength * 2),
+          (Math.random() - 0.5) * (5 + strength * 3),
+          i % 3 === 0 ? '#ffffff' : color,
+          0.2 + strength * 0.1,
+          true,
+        );
+      }
     }
 
     // Pooled InstancedMesh 3D rain streaks
@@ -1143,18 +1179,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.playWallImpact(intensity);
           const lSamp = sampleTrackAtS(activeTrack, localKart.s);
           const sideDir = localKart.impactSide || 1;
-          for (let k = 0; k < 6; k++) {
-            spawnParticle(
-              localKart.worldX + lSamp.rx * sideDir * 0.9,
-              localKart.worldY + 0.45,
-              localKart.worldZ + lSamp.rz * sideDir * 0.9,
-              -lSamp.rx * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-              1.8 + Math.random() * 3.2,
-              -lSamp.rz * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-              k % 2 === 0 ? '#fbbf24' : '#ffffff',
-              0.28,
-            );
-          }
+          spawnImpactBurst(
+            localKart.worldX + lSamp.rx * sideDir * 0.9,
+            localKart.worldY + 0.45,
+            localKart.worldZ + lSamp.rz * sideDir * 0.9,
+            intensity,
+            '#fbbf24',
+          );
         }
         prevOnlineStaggerTimer = localKart.impactStaggerTimer;
       }
@@ -1383,18 +1414,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           arcadeAudio.playHazardBump();
           const p = getPrimaryKart();
           if (p) {
-            for (let k = 0; k < 10; k++) {
-              spawnParticle(
-                p.worldX,
-                p.worldY + 0.6,
-                p.worldZ,
-                (Math.random() - 0.5) * 8,
-                2.5 + Math.random() * 3.5,
-                (Math.random() - 0.5) * 8,
-                '#fb7185',
-                0.35,
-              );
-            }
+            spawnImpactBurst(
+              p.worldX,
+              p.worldY + 0.6,
+              p.worldZ,
+              p.impactIntensity,
+              '#fb7185',
+            );
           }
         }
         if (events.playerHitWall > 0) {
@@ -1403,19 +1429,13 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
           if (p) {
             const pSamp = sampleTrackAtS(activeTrack, p.s);
             const sideDir = p.impactSide || 1;
-            const sparkCount = Math.max(4, Math.round(6 + events.playerHitWall * 8));
-            for (let k = 0; k < sparkCount; k++) {
-              spawnParticle(
-                p.worldX + pSamp.rx * sideDir * 0.9,
-                p.worldY + 0.45,
-                p.worldZ + pSamp.rz * sideDir * 0.9,
-                -pSamp.rx * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-                1.8 + Math.random() * 3.5,
-                -pSamp.rz * sideDir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2.5,
-                k % 2 === 0 ? '#fbbf24' : '#ffffff',
-                0.28,
-              );
-            }
+            spawnImpactBurst(
+              p.worldX + pSamp.rx * sideDir * 0.9,
+              p.worldY + 0.45,
+              p.worldZ + pSamp.rz * sideDir * 0.9,
+              events.playerHitWall,
+              '#fbbf24',
+            );
           }
         }
         if (raceState.finished && !finishReported) {
@@ -1442,6 +1462,40 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       }
 
       syncKartTransforms(true);
+
+      // Short pooled streaks behind every boosting kart add speed feedback without
+      // creating scene objects or allocating geometry during the frame loop.
+      for (const kart of raceState.karts) {
+        const cooldown = Math.max(0, (boostTrailCooldowns.get(kart.id) ?? 0) - dt);
+        if (
+          currentPhase === 'playing' &&
+          !kart.finished &&
+          kart.boostTimer > 0.04 &&
+          Math.abs(kart.speed) > 8 &&
+          cooldown <= 0
+        ) {
+          boostTrailCooldowns.set(kart.id, 0.055);
+          const trackSample = sampleTrackAtS(activeTrack, kart.s);
+          const spread = (Math.random() - 0.5) * 0.62;
+          const trailX = kart.worldX - trackSample.tx * 1.25 + trackSample.rx * spread;
+          const trailY = kart.worldY - trackSample.ty * 1.25 + 0.3 + Math.random() * 0.28;
+          const trailZ = kart.worldZ - trackSample.tz * 1.25 + trackSample.rz * spread;
+          const trailSpeed = 3.2 + Math.min(4.8, Math.abs(kart.speed) * 0.13);
+          spawnParticle(
+            trailX,
+            trailY,
+            trailZ,
+            -trackSample.tx * trailSpeed + trackSample.rx * (Math.random() - 0.5) * 1.8,
+            0.7 + Math.random() * 1.5,
+            -trackSample.tz * trailSpeed + trackSample.rz * (Math.random() - 0.5) * 1.8,
+            kart.starTimer > 0 ? '#facc15' : kart.isPlayer ? '#38bdf8' : '#fb923c',
+            0.2 + Math.random() * 0.08,
+            true,
+          );
+        } else {
+          boostTrailCooldowns.set(kart.id, cooldown);
+        }
+      }
 
       // Update 3D Rain Streaks InstancedMesh around active camera look target(s)
       if (raceState.rainIntensity > 0.03) {
