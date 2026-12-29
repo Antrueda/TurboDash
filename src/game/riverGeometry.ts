@@ -83,7 +83,9 @@ export function getRiverMouthOpacity(progress: number, isNight = false): number 
 }
 
 export function getRiverWidthScale(progress: number): number {
-  return 1 + 0.72 * smoothstep(0.58, 0.9, progress);
+  const sourcePool = 1 + 0.28 * (1 - smoothstep(0, 0.075, progress));
+  const coastalMouth = 0.72 * smoothstep(0.58, 0.9, progress);
+  return sourcePool + coastalMouth;
 }
 
 function getRiverVertexOpacity(progress: number, isNight: boolean): number {
