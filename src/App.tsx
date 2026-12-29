@@ -791,33 +791,68 @@ export default function App() {
     [clearInputs],
   );
 
-  // Sync keyboard held keys to inputRef / input2Ref
+  // Keyboard + standard Gamepad API input. Gamepads are polled because browsers
+  // do not emit reliable change events for analog axes and trigger buttons.
   useEffect(() => {
+    const previousButtons: boolean[][] = [[], []];
+    const readGamepad = (index: number): Gamepad | null => {
+      if (typeof navigator.getGamepads !== 'function') return null;
+      return navigator.getGamepads()[index] ?? null;
+    };
+    const axisValue = (value: number | undefined) => {
+      const raw = Number.isFinite(value) ? value ?? 0 : 0;
+      const deadzone = 0.16;
+      if (Math.abs(raw) <= deadzone) return 0;
+      return Math.sign(raw) * ((Math.abs(raw) - deadzone) / (1 - deadzone));
+    };
+    const buttonDown = (pad: Gamepad, index: number) =>
+      Boolean(pad.buttons[index]?.pressed || (pad.buttons[index]?.value ?? 0) > 0.55);
+
     const syncKeysToInput = () => {
       const held = keysHeldRef.current;
-      if (playMode === 'local') {
-        // P1: WASD + LeftShift + E (jump) + Space (item)
-        const p1Left = held.has('KeyA');
-        const p1Right = held.has('KeyD');
-        inputRef.current.steer = (p1Right ? 1 : 0) - (p1Left ? 1 : 0);
-        inputRef.current.throttle = held.has('KeyW');
-        inputRef.current.brake = held.has('KeyS');
-        inputRef.current.drift = held.has('ShiftLeft');
+      const p1Pad = readGamepad(0);
+      const p2Pad = playMode === 'local' ? readGamepad(1) : null;
+      const p1Left = playMode === 'local' ? held.has('KeyA') : held.has('ArrowLeft') || held.has('KeyA');
+      const p1Right = playMode === 'local' ? held.has('KeyD') : held.has('ArrowRight') || held.has('KeyD');
+      const p1KeyboardSteer = (p1Right ? 1 : 0) - (p1Left ? 1 : 0);
+      inputRef.current.steer = p1Pad && Math.abs(axisValue(p1Pad.axes[0])) > 0
+        ? axisValue(p1Pad.axes[0]) : p1KeyboardSteer;
+      inputRef.current.throttle = held.has('KeyW') || (playMode !== 'local' && held.has('ArrowUp')) || Boolean(p1Pad && (buttonDown(p1Pad, 0) || (p1Pad.buttons[7]?.value ?? 0) > 0.2));
+      inputRef.current.brake = held.has('KeyS') || (playMode !== 'local' && held.has('ArrowDown')) || Boolean(p1Pad && (buttonDown(p1Pad, 1) || (p1Pad.buttons[6]?.value ?? 0) > 0.2));
+      inputRef.current.drift = held.has('ShiftLeft') || (playMode !== 'local' && held.has('ShiftRight')) || Boolean(p1Pad && buttonDown(p1Pad, 4));
 
-        // P2: Arrows + RightShift + K (jump) + L (item)
+      if (p1Pad) {
+        const item = buttonDown(p1Pad, 2);
+        const jump = buttonDown(p1Pad, 3);
+        if (item && !previousButtons[0][2]) inputRef.current.useItemPressed = true;
+        if (jump && !previousButtons[0][3]) inputRef.current.jumpPressed = true;
+        previousButtons[0][2] = item;
+        previousButtons[0][3] = jump;
+      } else {
+        previousButtons[0][2] = false;
+        previousButtons[0][3] = false;
+      }
+
+      if (playMode === 'local') {
         const p2Left = held.has('ArrowLeft');
         const p2Right = held.has('ArrowRight');
-        input2Ref.current.steer = (p2Right ? 1 : 0) - (p2Left ? 1 : 0);
-        input2Ref.current.throttle = held.has('ArrowUp');
-        input2Ref.current.brake = held.has('ArrowDown');
-        input2Ref.current.drift = held.has('ShiftRight');
-      } else {
-        const left = held.has('ArrowLeft') || held.has('KeyA');
-        const right = held.has('ArrowRight') || held.has('KeyD');
-        inputRef.current.steer = (right ? 1 : 0) - (left ? 1 : 0);
-        inputRef.current.throttle = held.has('ArrowUp') || held.has('KeyW');
-        inputRef.current.brake = held.has('ArrowDown') || held.has('KeyS');
-        inputRef.current.drift = held.has('ShiftLeft') || held.has('ShiftRight');
+        const p2KeyboardSteer = (p2Right ? 1 : 0) - (p2Left ? 1 : 0);
+        input2Ref.current.steer = p2Pad && Math.abs(axisValue(p2Pad.axes[0])) > 0
+          ? axisValue(p2Pad.axes[0]) : p2KeyboardSteer;
+        input2Ref.current.throttle = held.has('ArrowUp') || Boolean(p2Pad && (buttonDown(p2Pad, 0) || (p2Pad.buttons[7]?.value ?? 0) > 0.2));
+        input2Ref.current.brake = held.has('ArrowDown') || Boolean(p2Pad && (buttonDown(p2Pad, 1) || (p2Pad.buttons[6]?.value ?? 0) > 0.2));
+        input2Ref.current.drift = held.has('ShiftRight') || Boolean(p2Pad && buttonDown(p2Pad, 4));
+        if (p2Pad) {
+          const item = buttonDown(p2Pad, 2);
+          const jump = buttonDown(p2Pad, 3);
+          if (item && !previousButtons[1][2]) input2Ref.current.useItemPressed = true;
+          if (jump && !previousButtons[1][3]) input2Ref.current.jumpPressed = true;
+          previousButtons[1][2] = item;
+          previousButtons[1][3] = jump;
+        } else {
+          previousButtons[1][2] = false;
+          previousButtons[1][3] = false;
+        }
       }
     };
 
@@ -922,12 +957,23 @@ export default function App() {
       clearInputs();
     };
 
+    let pollFrame = 0;
+    let active = true;
+    const pollGamepads = () => {
+      if (!active) return;
+      if (phase === 'playing') syncKeysToInput();
+      pollFrame = window.requestAnimationFrame(pollGamepads);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlurOrHidden);
     document.addEventListener('visibilitychange', onBlurOrHidden);
+    pollFrame = window.requestAnimationFrame(pollGamepads);
 
     return () => {
+      active = false;
+      window.cancelAnimationFrame(pollFrame);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlurOrHidden);
