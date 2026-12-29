@@ -169,14 +169,44 @@ export function generateRandomTrackBlueprint(
       y = baseElev + 13.5 * Math.sin(progress * Math.PI) +
         Math.sin(theta * 0.5 + elevPhase) * 1.2;
     } else {
-      rx = Math.max(-184, Math.min(184, Math.cos(theta) * baseRadiusX * radialWave));
-      rz = Math.max(-150, Math.min(150, Math.sin(theta) * baseRadiusZ * radialWave));
+      const cosTheta = Math.cos(theta);
+      const sinTheta = Math.sin(theta);
+      const archetypeWave =
+        routeStyle === 'mountain'
+          ? 1 + 0.19 * Math.sin(3 * theta + phase3) + 0.08 * Math.cos(5 * theta + phase2)
+          : routeStyle === 'hybrid'
+            ? 1 + 0.24 * Math.cos(3 * theta + phase2) + 0.12 * Math.sin(5 * theta + phase3)
+            : 1;
+      const routeRadius = radialWave * archetypeWave;
+
+      if (routeStyle === 'underground') {
+        // A super-elliptic loop creates long underground straights and broad,
+        // squared-off bends instead of another circular circuit.
+        rx = Math.sign(cosTheta) * Math.pow(Math.abs(cosTheta), 0.56) * baseRadiusX * routeRadius;
+        rz = Math.sign(sinTheta) * Math.pow(Math.abs(sinTheta), 0.56) * baseRadiusZ * routeRadius;
+      } else {
+        rx = cosTheta * baseRadiusX * routeRadius;
+        rz = sinTheta * baseRadiusZ * routeRadius;
+        if (routeStyle === 'mountain') {
+          // Alternating shoulders make the mountain route climb and turn through
+          // several distinct ridgelines rather than follow a smooth oval.
+          rz *= 1 + 0.13 * Math.cos(2 * theta + phase2);
+        } else if (routeStyle === 'hybrid') {
+          // Offset chicanes form an asymmetric route with visible S-shaped sections.
+          rx += 18 * Math.sin(2 * theta + phase3);
+          rz += 13 * Math.sin(3 * theta + phase2);
+        }
+      }
+
+      rx = Math.max(-250, Math.min(250, rx));
+      rz = Math.max(-220, Math.min(220, rz));
       const yWave = Math.sin(2 * theta + elevPhase) + 0.45 * Math.cos(3 * theta - elevPhase);
       const mountainLift =
         routeStyle === 'mountain' || routeStyle === 'hybrid'
           ? 3.6 * (0.5 + 0.5 * Math.sin(theta * 1.5 + phase3))
           : 0;
-      y = baseElev + yWave * elevAmp + mountainLift;
+      const undergroundLift = routeStyle === 'underground' ? 2.8 * Math.sin(3 * theta + phase2) : 0;
+      y = baseElev + yWave * elevAmp + mountainLift + undergroundLift;
     }
 
     y = Math.max(3.8, Math.min(34, Number(y.toFixed(1))));
