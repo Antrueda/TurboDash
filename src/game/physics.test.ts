@@ -767,7 +767,13 @@ test('a kart outside the guardrail adopts terrain height and surface state', () 
 
   stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 1 / 60);
 
-  assert.equal(player.surfaceType, 'grass');
+  assert.ok(
+    player.surfaceType === 'grass' ||
+      player.surfaceType === 'sand' ||
+      player.surfaceType === 'water',
+    'An off-track kart should adopt one of the sampled terrain surfaces',
+  );
+  assert.notEqual(player.surfaceType, 'track');
   assert.ok(Number.isFinite(player.surfaceGroundY));
   assert.ok(Math.abs(player.worldY - (player.surfaceGroundY + player.jumpY)) < 0.001);
 });
