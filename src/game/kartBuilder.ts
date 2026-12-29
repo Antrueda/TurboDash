@@ -123,7 +123,8 @@ function buildKartRig(
   const paintMat = track(
     new THREE.MeshPhysicalMaterial({
       color: preset.bodyColor,
-      roughness: 0.14,
+      map: kartMaps.paintFlakeMap,
+      roughness: 0.2,
       metalness: 0.34,
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
@@ -137,6 +138,7 @@ function buildKartRig(
   const accentMat = track(
     new THREE.MeshPhysicalMaterial({
       color: preset.accentColor,
+      map: kartMaps.paintFlakeMap,
       roughness: 0.24,
       metalness: 0.42,
       clearcoat: 0.75,
@@ -287,6 +289,56 @@ function buildKartRig(
     glow.position.set(sx * 0.98, baseY - 0.1, -0.05);
     bodyGroup.add(glow);
   });
+  
+  // Integrated side pods replace the old flat slab silhouette with a more
+  // sculpted toy-racer chassis. Each body style gets a different pod profile.
+  const sidePodShape = new THREE.Shape();
+  const podFront = preset.bodyStyle === 'formula' ? 0.82 : preset.bodyStyle === 'buggy' ? 0.62 : 0.76;
+  const podRear = preset.bodyStyle === 'formula' ? 0.8 : preset.bodyStyle === 'buggy' ? 0.74 : 0.9;
+  const podWidth = preset.bodyStyle === 'buggy' ? 0.19 : preset.bodyStyle === 'formula' ? 0.22 : 0.25;
+  sidePodShape.moveTo(-podWidth, -podFront);
+  sidePodShape.quadraticCurveTo(-podWidth * 1.2, -podFront * 0.35, -podWidth * 0.72, 0);
+  sidePodShape.quadraticCurveTo(-podWidth * 1.15, podRear * 0.58, -podWidth * 0.55, podRear);
+  sidePodShape.lineTo(podWidth * 0.55, podRear);
+  sidePodShape.quadraticCurveTo(podWidth * 1.12, podRear * 0.55, podWidth * 0.72, 0);
+  sidePodShape.quadraticCurveTo(podWidth * 1.18, -podFront * 0.5, podWidth, -podFront);
+  sidePodShape.closePath();
+  const sidePodGeo = track(new THREE.ExtrudeGeometry(sidePodShape, {
+    depth: preset.bodyStyle === 'buggy' ? 0.22 : 0.28,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.055,
+    bevelSegments: 4,
+    curveSegments: 16,
+  }));
+  sidePodGeo.rotateX(-Math.PI / 2);
+  [-1, 1].forEach((side) => {
+    const pod = new THREE.Mesh(sidePodGeo, paintMat);
+    pod.position.set(side * (preset.bodyStyle === 'buggy' ? 0.76 : 0.72), baseY + 0.08, 0);
+    pod.castShadow = true;
+    pod.receiveShadow = true;
+    bodyGroup.add(pod);
+
+    const podStripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.025, 0.88)), accentMat);
+    podStripe.position.set(side * 0.97, baseY + 0.27, -0.04);
+    podStripe.rotation.y = side * 0.08;
+    bodyGroup.add(podStripe);
+
+    const inlet = new THREE.Mesh(track(new THREE.BoxGeometry(0.035, 0.13, preset.bodyStyle === 'formula' ? 0.36 : 0.28)), carbonMat);
+    inlet.position.set(side * 0.965, baseY + 0.22, -0.2);
+    inlet.rotation.z = side * -0.12;
+    bodyGroup.add(inlet);
+  });
+
+  // Large, readable side-number roundels finish the livery at chase-camera height.
+  [-1, 1].forEach((side) => {
+    const sideRoundel = new THREE.Mesh(numGeo, numMat);
+    sideRoundel.position.set(side * 0.96, baseY + 0.38, -0.17);
+    sideRoundel.rotation.y = side * Math.PI * 0.5;
+    sideRoundel.scale.setScalar(0.64);
+    bodyGroup.add(sideRoundel);
+  });
+
 
   // 2. Sculpted Front Aero / Bumper + Dual Headlight Pods
   if (preset.bodyStyle === 'formula') {
@@ -354,6 +406,27 @@ function buildKartRig(
     lens.position.set(lx, baseY + 0.26, 1.38);
     bodyGroup.add(housing, lens);
   });
+  const grilleGeo = track(new THREE.BoxGeometry(preset.bodyStyle === 'buggy' ? 0.62 : 0.76, 0.12, 0.035));
+  const grilleMat = track(new THREE.MeshStandardMaterial({ color: '#080d17', roughness: 0.82, metalness: 0.18 }));
+  const grille = new THREE.Mesh(grilleGeo, grilleMat);
+  grille.position.set(0, baseY + 0.16, 1.48);
+  bodyGroup.add(grille);
+  const grilleSlatGeo = track(new THREE.BoxGeometry(0.035, 0.075, 0.018));
+  for (let i = -3; i <= 3; i++) {
+    const slat = new THREE.Mesh(grilleSlatGeo, chromeMat);
+    slat.position.set(i * 0.085, baseY + 0.16, 1.505);
+    bodyGroup.add(slat);
+  }
+
+  // Fine LED eyebrow strips above the main lamps.
+  const ledStripGeo = track(new THREE.BoxGeometry(0.36, 0.025, 0.035));
+  const ledStripMat = track(new THREE.MeshBasicMaterial({ color: '#e0f2fe' }));
+  [-0.48, 0.48].forEach((lx) => {
+    const strip = new THREE.Mesh(ledStripGeo, ledStripMat);
+    strip.position.set(lx, baseY + 0.36, 1.34);
+    bodyGroup.add(strip);
+  });
+
 
   const tailLeft = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.11, 0.1)), brakeMat);
   tailLeft.position.set(-0.46, baseY + 0.28, -1.36);
@@ -430,12 +503,41 @@ function buildKartRig(
 
   // Buggy Rollcage + Twin Overhead Rally Spotlights
   if (preset.bodyStyle === 'buggy') {
-    const hoopGeo = track(new THREE.TorusGeometry(0.48, 0.055, 8, 18, Math.PI));
+    const hoopGeo = track(new THREE.TorusGeometry(0.58, 0.065, 8, 20, Math.PI));
     const hoop = new THREE.Mesh(hoopGeo, chromeMat);
-    hoop.position.set(0, 1.3, -0.15);
+    hoop.position.set(0, 1.35, -0.12);
+    hoop.rotation.z = Math.PI;
     bodyGroup.add(hoop);
 
+    const cageTubeGeo = track(new THREE.CylinderGeometry(0.045, 0.045, 0.92, 8));
+    [-0.48, 0.48].forEach((side) => {
+      const frontPost = new THREE.Mesh(cageTubeGeo, chromeMat);
+      frontPost.position.set(side, 0.95, 0.32);
+      frontPost.rotation.x = -0.12;
+      const rearPost = new THREE.Mesh(cageTubeGeo, chromeMat);
+      rearPost.position.set(side, 0.95, -0.48);
+      rearPost.rotation.x = 0.12;
+      bodyGroup.add(frontPost, rearPost);
+    });
+    const cageBarGeo = track(new THREE.CylinderGeometry(0.045, 0.045, 1.08, 8));
+    const cageBar = new THREE.Mesh(cageBarGeo, chromeMat);
+    cageBar.rotation.z = Math.PI / 2;
+    cageBar.position.set(0, 1.48, -0.12);
+    bodyGroup.add(cageBar);
+
     const lightPodGeo = track(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 10));
+  } else if (preset.bodyStyle === 'formula') {
+    const haloRingGeo = track(new THREE.TorusGeometry(0.34, 0.035, 8, 24, Math.PI));
+    const haloRing = new THREE.Mesh(haloRingGeo, chromeMat);
+    haloRing.position.set(0, baseY + 1.05, 0.16);
+    haloRing.rotation.z = Math.PI;
+    bodyGroup.add(haloRing);
+    const haloPostGeo = track(new THREE.CylinderGeometry(0.026, 0.026, 0.58, 8));
+    const haloPost = new THREE.Mesh(haloPostGeo, chromeMat);
+    haloPost.position.set(0, baseY + 0.82, 0.5);
+    haloPost.rotation.x = -0.2;
+    bodyGroup.add(haloPost);
+
     lightPodGeo.rotateX(Math.PI / 2);
     [-0.22, 0.22].forEach((lx) => {
       const pod = new THREE.Mesh(lightPodGeo, carbonMat);
@@ -574,6 +676,19 @@ function buildKartRig(
   shield.position.set(0, baseY + 0.56, 0.42);
   shield.rotation.x = -0.35;
   bodyGroup.add(shield);
+  if (preset.bodyStyle !== 'buggy') {
+    const canopyGeo = track(new THREE.SphereGeometry(0.48, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5));
+    const canopy = new THREE.Mesh(canopyGeo, shieldMat);
+    canopy.position.set(0, baseY + 0.52, 0.18);
+    canopy.scale.set(
+      preset.bodyStyle === 'formula' ? 0.92 : 1.28,
+      preset.bodyStyle === 'formula' ? 0.72 : 0.78,
+      preset.bodyStyle === 'formula' ? 1.62 : 1.8,
+    );
+    canopy.rotation.x = -0.08;
+    bodyGroup.add(canopy);
+  }
+
 
   // Sculpted Dashboard Cowl + Telemetry Glow Bar (visible in 1st-person cockpit)
   const dashMat = track(
@@ -799,6 +914,7 @@ function buildKartRig(
       metalness: 0.32,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
+      map: kartMaps.paintFlakeMap,
       normalMap: kartMaps.paintFlakeNormal,
       roughnessMap: kartMaps.paintRoughnessMap,
       clearcoatNormalMap: kartMaps.paintFlakeNormal,
@@ -925,14 +1041,16 @@ function buildKartRig(
 
   const tireMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#111827',
-      roughness: 0.9,
-      metalness: 0.05,
+      color: '#ffffff',
+      map: kartMaps.tireTread.map,
+      roughness: 0.94,
+      metalness: 0.01,
       normalMap: kartMaps.tireTread.normalMap,
       roughnessMap: kartMaps.tireTread.roughnessMap,
     }),
   );
   tireMat.normalScale.set(kartMaps.tireTread.normalScale, kartMaps.tireTread.normalScale);
+  tireMat.map.colorSpace = THREE.SRGBColorSpace;
   const barrelMat = track(
     new THREE.MeshStandardMaterial({
       color: '#1e293b',
