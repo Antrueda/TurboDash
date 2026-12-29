@@ -795,6 +795,7 @@ export default function App() {
 
   const handleFinishRace = useCallback(
     (finalSnapshot: HudSnapshot) => {
+      setFreeCameraMode(false);
       clearInputs();
       setHud(finalSnapshot);
       document.body.dataset.state = 'gameover';
