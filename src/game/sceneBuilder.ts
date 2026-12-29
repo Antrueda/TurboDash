@@ -596,7 +596,7 @@ function buildBiomeScenery(
   const terrainSet = getTerrainMaps(track.biome, pbrOpts);
   const protectedRadius = getTerrainProtectedRadius(samples, track.halfWidth);
   const terrainSize = 580;
-  const sectorCount = 3;
+  const sectorCount = 4;
   const sectorSize = terrainSize / sectorCount;
   const sectorHalf = sectorSize * 0.5;
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -691,20 +691,17 @@ function buildBiomeScenery(
       const maxX = centerX + sectorHalf;
       const minZ = centerZ - sectorHalf;
       const maxZ = centerZ + sectorHalf;
-      const nearestX = THREE.MathUtils.clamp(0, minX, maxX);
-      const nearestZ = THREE.MathUtils.clamp(0, minZ, maxZ);
-      const minRadius = Math.hypot(nearestX, nearestZ);
       const maxRadius = Math.max(
         Math.hypot(minX, minZ),
         Math.hypot(minX, maxZ),
         Math.hypot(maxX, minZ),
         Math.hypot(maxX, maxZ),
       );
+      const centerRadius = Math.hypot(centerX, centerZ);
       const segments = getTerrainLodSegments(
-        minRadius,
+        centerRadius,
         maxRadius,
         protectedRadius,
-        undefined,
         isSoftwareGl,
       );
       const floorGeo = buildTerrainSector(centerX, centerZ, segments);
