@@ -959,9 +959,19 @@ export default function App() {
 
     let pollFrame = 0;
     let active = true;
+    let hadConnectedGamepad = false;
     const pollGamepads = () => {
       if (!active) return;
-      if (phase === 'playing') syncKeysToInput();
+      const pads = typeof navigator.getGamepads === 'function'
+        ? navigator.getGamepads()
+        : [];
+      const hasConnectedGamepad = Array.from(pads).some((pad) => pad !== null);
+      // Do not overwrite touch steering every frame on devices without a gamepad.
+      // After a pad disconnects, sync once to release any stale analog/button state.
+      if (phase === 'playing' && (hasConnectedGamepad || hadConnectedGamepad)) {
+        syncKeysToInput();
+      }
+      hadConnectedGamepad = hasConnectedGamepad;
       pollFrame = window.requestAnimationFrame(pollGamepads);
     };
 
