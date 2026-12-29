@@ -2005,15 +2005,17 @@ export function buildTrackAndEnvironment(
   const railHeight = 0.88;
   const railThick = 0.48;
   const railMat = new THREE.MeshPhysicalMaterial({
-    color: track.biome === 'starry_night' ? '#0284c7' : '#0066e6',
+    color: track.accentHex,
     roughness: 0.22,
     metalness: 0.14,
     clearcoat: 0.78,
-    emissive: track.biome === 'starry_night' ? '#0369a1' : '#000000',
-    emissiveIntensity: track.biome === 'starry_night' ? 0.35 : 0,
+    emissive: track.biome === 'starry_night' || track.biome === 'volcanic_dusk'
+      ? track.accentHex
+      : '#000000',
+    emissiveIntensity: track.biome === 'starry_night' || track.biome === 'volcanic_dusk' ? 0.28 : 0,
   });
   const neonPipeMat = new THREE.MeshBasicMaterial({
-    color: track.biome === 'starry_night' ? '#38bdf8' : '#bae6fd',
+    color: track.accentHex,
   });
   disposables.push(railMat, neonPipeMat);
 
