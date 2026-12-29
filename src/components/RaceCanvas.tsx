@@ -1419,6 +1419,14 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         lastPhase = currentPhase;
       }
 
+      if (currentPhase === 'playing' && !itemVisualsPrimed) {
+        itemVisualStates.clear();
+        for (const kart of raceState.karts) {
+          itemVisualStates.set(kart.id, { item: kart.item, charges: kart.itemCharges });
+        }
+        itemVisualsPrimed = true;
+      }
+
       if (trackScene) {
         trackScene.guideArrowsGroup.visible = currentSettings.trackGuides;
         trackScene.boostMaterials.forEach((mat) => {
