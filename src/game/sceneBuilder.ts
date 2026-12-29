@@ -990,6 +990,7 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
       riverCurve,
       isSoftwareGl ? 144 : 208,
       isNight,
+      baseTerrainHeightAt,
     );
     const riverMesh = new THREE.Mesh(riverGeo, waterMat);
     riverMesh.renderOrder = 2;
