@@ -805,11 +805,12 @@ function buildBiomeScenery(
   // while keeping its own texture instances so its flow never changes the
   // normal map used by the planar-reflection water shader.
   const riverMap = waterSet.map.clone();
-  riverMap.repeat.set(4.5, 7.5);
+  // TubeGeometry U follows the river curve; V wraps around its cross-section.
+  riverMap.repeat.set(6, 3);
   const riverNormalMap = waterSet.normalMap.clone();
-  riverNormalMap.repeat.set(5, 8);
+  riverNormalMap.repeat.set(6.5, 3.2);
   const riverRoughnessMap = waterSet.roughnessMap.clone();
-  riverRoughnessMap.repeat.set(4.5, 7.5);
+  riverRoughnessMap.repeat.set(6, 3);
 
   const waterMat = new THREE.MeshStandardMaterial({
     map: riverMap,
