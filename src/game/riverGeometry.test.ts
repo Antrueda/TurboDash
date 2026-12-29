@@ -151,7 +151,9 @@ test('coastline curves around the bay and the sea mesh starts at that shared sho
       Math.abs(beachPositions.getX(first) - (getCoastalShorelineX(z) - 40)) < 0.02,
     );
     assert.ok(Math.abs(beachPositions.getX(last) - getCoastalShorelineX(z)) < 0.02);
-    assert.ok(beachPositions.getY(last) >= 0.035);
+    const shorelineX = getCoastalShorelineX(z);
+    const expectedBeachHeight = shorelineX * 0.002 + z * 0.001 + 0.035;
+    assert.ok(Math.abs(beachPositions.getY(last) - expectedBeachHeight) < 0.001);
   }
   assert.ok(beach.index && beach.attributes.position.count === 13 * 5);
   beach.dispose();
