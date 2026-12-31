@@ -213,7 +213,7 @@ export function buildBiomeSignatureScenery(
       position: entry.position.clone().add(new THREE.Vector3(0, 1.08, 0)),
       scale: new THREE.Vector3(0.6, 0.4, 0.6),
       rotation: entry.rotation,
-      color: index % 2 === 0 ? '#ffb347' : '#e8f8ff',
+      color: index % 2 === 0 ? profile.accent : '#e8f8ff',
     }));
     const capGeo = new THREE.SphereGeometry(0.7, 8, 6);
     const capMat = new THREE.MeshStandardMaterial({
@@ -253,7 +253,7 @@ export function buildBiomeSignatureScenery(
       position: new THREE.Vector3(point.x, terrainHeightAt(point.x, point.z) + 5.5 * point.scale, point.z),
       rotation: new THREE.Euler(Math.PI / 2, point.yaw, 0.35),
       scale: new THREE.Vector3(1.35 * point.scale, 1.35 * point.scale, 1),
-      color: index % 2 === 0 ? '#5bd5ff' : '#c5a4ff',
+      color: index % 2 === 0 ? profile.accent : '#c5a4ff',
     }));
     const haloGeo = new THREE.TorusGeometry(1, 0.07, 6, 16);
     const haloMat = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true });
@@ -288,7 +288,7 @@ export function buildBiomeSignatureScenery(
       ),
       rotation: new THREE.Euler(0, point.yaw, 0),
       scale: new THREE.Vector3(1.1 + (index % 4) * 0.62, 1, 0.16 + (index % 2) * 0.08),
-      color: index % 3 === 0 ? '#ffba55' : '#ff6433',
+      color: index % 3 === 0 ? '#ffba55' : profile.accent,
     }));
     const fissureGeo = new THREE.BoxGeometry(1, 0.09, 0.2);
     const fissureMat = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true });
@@ -303,7 +303,7 @@ export function buildBiomeSignatureScenery(
         (3.8 + (index % 5) * 1.2) * point.scale,
         0.9 * point.scale,
       ),
-      color: index % 3 === 0 ? '#d9f6ff' : '#91c9e2',
+      color: index % 3 === 0 ? '#d9f6ff' : profile.accent,
     }));
     const iceGeo = new THREE.OctahedronGeometry(1, 0);
     const iceMat = new THREE.MeshPhysicalMaterial({
@@ -378,7 +378,7 @@ export function buildBiomeSignatureScenery(
       position: new THREE.Vector3(point.x, terrainHeightAt(point.x, point.z) + 0.85, point.z),
       rotation: new THREE.Euler(0, point.yaw, 0),
       scale: new THREE.Vector3(0.32 * point.scale, 0.75 * point.scale, 0.32 * point.scale),
-      color: index % 2 === 0 ? '#f4c95d' : '#f27f91',
+      color: index % 2 === 0 ? profile.accent : '#f27f91',
     }));
     const flowerGeo = new THREE.ConeGeometry(1, 1.8, 6);
     const flowerMat = new THREE.MeshStandardMaterial({
