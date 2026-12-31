@@ -1237,20 +1237,10 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     }
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) return;
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
+      // Software renderers can leave GPU fences unsignaled indefinitely.
+      // A fence-gated loop would then stop simulation and HUD updates entirely.
+      // Pace the fallback renderer with a timer instead; 50 ms targets 20 FPS.
+      frameId = window.setTimeout(cb, 50);
     }
 
     function updateFollowCamera(
