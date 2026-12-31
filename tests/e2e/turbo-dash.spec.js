@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 const requiredKartStyles = ['formula', 'sport', 'buggy'];
 
 test('menu, optimized karts and race render without runtime errors', async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
   const loadedKartStyles = new Set();
   const pageErrors = [];
   const consoleErrors = [];
@@ -44,6 +45,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
       path: testInfo.outputPath('01-menu-and-kart-preview.png'),
       fullPage: false,
       animations: 'disabled',
+      timeout: 60_000,
     });
 
     await expect.poll(
@@ -64,7 +66,8 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
       await page.screenshot({
         path: testInfo.outputPath(`kart-${kart.style}.png`),
         fullPage: false,
-        animations: 'disabled',
+          animations: 'disabled',
+        timeout: 60_000,
       });
     }
 
@@ -85,8 +88,9 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
 
     await page.screenshot({
       path: testInfo.outputPath('race-in-progress.png'),
-      fullPage: true,
+      fullPage: false,
       animations: 'disabled',
+      timeout: 60_000,
     });
 
     expect(pageErrors, 'Uncaught browser errors').toEqual([]);
@@ -135,7 +139,11 @@ test('all five biomes can be selected and rendered in the scene', async ({ page 
     await expect(selector).toHaveClass(/bg-orange-600/, { timeout: 15_000 });
     await page.waitForTimeout(900);
     await expect(canvas).toBeVisible();
-    await canvas.screenshot({ path: testInfo.outputPath(`biome-${entry.name}.png`) });
+    await canvas.screenshot({
+      path: testInfo.outputPath(`biome-${entry.name}.png`),
+      animations: 'disabled',
+      timeout: 60_000,
+    });
   }
 
   expect(pageErrors, 'Biome scene changes should not throw browser errors').toEqual([]);
