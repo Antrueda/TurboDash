@@ -72,11 +72,11 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
     await expect(page.locator('body')).toHaveAttribute('data-state', 'playing', { timeout: 15_000 });
     await expect(page.getByTestId('race-canvas-container').locator('canvas')).toBeVisible();
 
-    // Let the start countdown finish, then provide a deliberate throttle input.
-    // This keeps the evidence capture in actual driving rather than the "3, 2, 1" overlay.
-    await page.waitForTimeout(4_500);
+    // Wait for the HUD countdown to detach before recording gameplay.
+    // A fixed delay is unreliable while the 3D scene is still initializing.
+    await expect(page.getByTestId('countdown-banner')).toBeHidden({ timeout: 20_000 });
     await page.keyboard.down('ArrowUp');
-    await page.waitForTimeout(1_500);
+    await page.waitForTimeout(2_000);
     await page.keyboard.up('ArrowUp');
     await page.waitForTimeout(500);
 
