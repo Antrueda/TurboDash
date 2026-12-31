@@ -1312,10 +1312,23 @@ function buildKartRig(
       Headlamp: headlightMat,
       TailLamp: brakeMat,
     };
+    // Blender and other DCC exporters often append ".001" to duplicated
+    // object/material names. Normalize those labels before applying the
+    // player's paint library so a harmless export suffix cannot leave a
+    // body mesh on its original dark placeholder material.
+    const normalizeAssetLabel = (label: string): string =>
+      label.replace(/\\.\\d+$/, '').replace(/[\\s._-]+/g, '').toLowerCase();
+    const normalizedMaterialByName = new Map(
+      Object.entries(materialByName).map(([name, material]) => [normalizeAssetLabel(name), material]),
+    );
+    const normalizedMaterialByMeshName = new Map(
+      Object.entries(materialByMeshName).map(([name, material]) => [normalizeAssetLabel(name), material]),
+    );
 
     model.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      const meshName = object.name;
+      const meshName = object.name.replace(/\\.\\d+$/, '');
+      const normalizedMeshName = normalizeAssetLabel(meshName);
       const wheelPart = meshName.match(/^Wheel_(?:FL|FR|RL|RR)_(Rubber|Rim|Brake|Paint)$/)?.[1];
       const meshOverride = wheelPart === 'Rubber'
         ? tireMat
@@ -1325,13 +1338,13 @@ function buildKartRig(
             ? brakeDiscMat
             : wheelPart === 'Paint'
               ? accentMat
-              : materialByMeshName[meshName];
+              : normalizedMaterialByMeshName.get(normalizedMeshName);
 
       // Prefer deterministic mesh-part mapping, then the exported GLB material
       // name. This keeps custom paint/accent colors even when a DCC exporter
-      // renames or strips material names.
+      // renames, duplicates, or strips material names.
       const applyMaterial = (source: THREE.Material): THREE.Material =>
-        meshOverride ?? materialByName[source.name] ?? source;
+        meshOverride ?? normalizedMaterialByName.get(normalizeAssetLabel(source.name)) ?? source;
 
       object.material = Array.isArray(object.material)
         ? object.material.map(applyMaterial)
