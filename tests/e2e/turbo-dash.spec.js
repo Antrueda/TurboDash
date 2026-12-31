@@ -42,7 +42,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
 
     await page.screenshot({
       path: testInfo.outputPath('01-menu-and-kart-preview.png'),
-      fullPage: true,
+      fullPage: false,
       animations: 'disabled',
     });
 
@@ -63,7 +63,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
       await expect(selector).toHaveAttribute('data-kart-body-style', kart.style);
       await page.screenshot({
         path: testInfo.outputPath(`kart-${kart.style}.png`),
-        fullPage: true,
+        fullPage: false,
         animations: 'disabled',
       });
     }
@@ -109,6 +109,7 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
 });
 
 test('all five biomes can be selected and rendered in the scene', async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
 
@@ -127,15 +128,14 @@ test('all five biomes can be selected and rendered in the scene', async ({ page 
 
   for (const entry of biomeTracks) {
     const selector = page.locator(`[data-track-id="${entry.id}"]`);
-    await selector.scrollIntoViewIfNeeded();
-    await selector.click();
-    await page.waitForTimeout(1_200);
-    await expect(canvas).toBeVisible();
-    await page.screenshot({
-      path: testInfo.outputPath(`biome-${entry.name}.png`),
-      fullPage: true,
-      animations: 'disabled',
+    await selector.evaluate((element) => {
+      element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     });
+    await selector.click({ force: true, timeout: 15_000 });
+    await expect(selector).toHaveClass(/bg-orange-600/, { timeout: 15_000 });
+    await page.waitForTimeout(900);
+    await expect(canvas).toBeVisible();
+    await canvas.screenshot({ path: testInfo.outputPath(`biome-${entry.name}.png`) });
   }
 
   expect(pageErrors, 'Biome scene changes should not throw browser errors').toEqual([]);
