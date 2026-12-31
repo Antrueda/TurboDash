@@ -1317,7 +1317,7 @@ function buildKartRig(
     // player's paint library so a harmless export suffix cannot leave a
     // body mesh on its original dark placeholder material.
     const normalizeAssetLabel = (label: string): string =>
-      label.replace(/\\.\\d+$/, '').replace(/[\\s._-]+/g, '').toLowerCase();
+      label.replace(/\.\d+$/, '').replace(/[\s._-]+/g, '').toLowerCase();
     const normalizedMaterialByName = new Map(
       Object.entries(materialByName).map(([name, material]) => [normalizeAssetLabel(name), material]),
     );
@@ -1327,7 +1327,7 @@ function buildKartRig(
 
     model.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      const meshName = object.name.replace(/\\.\\d+$/, '');
+      const meshName = object.name.replace(/\.\d+$/, '');
       const normalizedMeshName = normalizeAssetLabel(meshName);
       const wheelPart = meshName.match(/^Wheel_(?:FL|FR|RL|RR)_(Rubber|Rim|Brake|Paint)$/)?.[1];
       const meshOverride = wheelPart === 'Rubber'
