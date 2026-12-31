@@ -54,3 +54,26 @@ The site is now branded Blendkit. Check the licence shown on each individual ass
 ## Asset provenance
 
 When an asset is added, record its exact Poly Haven / Blendkit page, asset name, resolution, licence, author (when available), and the local filenames here. Do not commit an asset until its page-level licence has been checked.
+
+
+## Biome visual pipeline (hybrid arcade + natural environments)
+
+The scene uses a shared art-direction profile for all five playable biomes. The profile controls a subtle terrain tint, rock palette, foliage variants, accent/emissive colour and the signature landmark family. The orange toy-track remains the focal object; environmental materials and props are layered around it.
+
+| Biome folder | Terrain / rock direction | Environment signature |
+| --- | --- | --- |
+| `coastal_day` | Warm dune/grass tint, weathered grey coastal rock | Shoreline buoys, beaches, islands, lighthouse and palm silhouettes |
+| `starry_night` | Cool blue-violet soil and mineral rock | Bioluminescent monoliths, orbit halos, crystals and observatories |
+| `volcanic_dusk` | Charcoal/basalt with warm ash undertones | Jagged volcanic rock, magma fissures, caldera and ember accents |
+| `alpine_snow` | Frost-white terrain and blue-grey stone | Ice spires, snowdrifts, firs, glacier peaks and ice crystals |
+| `tropical_dawn` | Moist green earth and mossy stone | Layered broad leaves, flower clusters, palms, ferns and jungle ruins |
+
+### Runtime budgets
+
+Signature scenery uses `InstancedMesh` so repeated forms share geometry and material. A quality profile reduces instance counts and disables prop shadows on software/touch-device paths. Scenery placements are tested against the track-clearance function and are decorative only: they do not add collision shapes, item pickups or physics surfaces.
+
+### Adding production assets
+
+The procedural forms are fallbacks and still render when a remote model or local override is unavailable. Before adding a production asset, store its source URL, author (if stated), exact licence and resolution. Prefer CC0 models and 1K/2K PBR sets. Keep albedo in sRGB and normal/roughness/AO in linear data space. Use the normal-GL convention for Three.js normal maps.
+
+The current browser pipeline accepts WebP, PNG and JPEG texture overrides. KTX2/Basis is a candidate follow-up once a renderer-aware loader and a device compatibility test are added; do not place `.ktx2` files in these folders yet because the current image loader does not decode them.
