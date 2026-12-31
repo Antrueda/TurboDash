@@ -52,6 +52,19 @@ test('Steering remains agile at low speed and settles progressively at high spee
   assert.equal(getSpeedSteeringMultiplier(-60), 0.8);
 });
 
+test('race countdown advances on the minimum positive simulation timestep', () => {
+  const state = createInitialRaceState(TRACKS[0], 0);
+  const initialCountdown = state.countdown;
+
+  for (let index = 0; index < 3_100; index++) {
+    stepRaceSimulation(state, IDLE_INPUT, DEFAULT_ACCESSIBILITY, 0.001);
+  }
+
+  assert.ok(state.countdown < initialCountdown);
+  assert.equal(state.countdown, 0);
+  assert.ok(state.bannerTimer > 0, 'The start banner should activate when countdown reaches zero');
+});
+
 test('Auto-Accelerate + Smart Steering drives safely without user input', () => {
   const track = TRACKS[0];
   const state = createInitialRaceState(track, 0);
