@@ -16,7 +16,7 @@ export interface BiomeArtProfile {
 export const BIOME_ART_PROFILES: Record<TrackBiome, BiomeArtProfile> = {
   coastal_day: {
     label: 'Costa diurna',
-    terrainTint: '#f6f1df',
+    terrainTint: '#fff8eb',
     rockTint: '#8b9998',
     foliage: ['#2f8b59', '#55a968', '#9acb72'],
     accent: '#ff9a45',
@@ -26,7 +26,7 @@ export const BIOME_ART_PROFILES: Record<TrackBiome, BiomeArtProfile> = {
   },
   starry_night: {
     label: 'Noche estelar',
-    terrainTint: '#c9d7f2',
+    terrainTint: '#e9f0ff',
     rockTint: '#66779d',
     foliage: ['#244b60', '#32627a', '#4a6e91'],
     accent: '#66d9ff',
@@ -36,7 +36,7 @@ export const BIOME_ART_PROFILES: Record<TrackBiome, BiomeArtProfile> = {
   },
   volcanic_dusk: {
     label: 'Volcánico',
-    terrainTint: '#e8c8bb',
+    terrainTint: '#ffece3',
     rockTint: '#57434a',
     foliage: ['#473b3d', '#67464a', '#87534a'],
     accent: '#ff8b3d',
@@ -46,7 +46,7 @@ export const BIOME_ART_PROFILES: Record<TrackBiome, BiomeArtProfile> = {
   },
   alpine_snow: {
     label: 'Alpino',
-    terrainTint: '#edf7fc',
+    terrainTint: '#f3fbff',
     rockTint: '#829baa',
     foliage: ['#31596b', '#477286', '#6c94a4'],
     accent: '#8be4ff',
@@ -56,7 +56,7 @@ export const BIOME_ART_PROFILES: Record<TrackBiome, BiomeArtProfile> = {
   },
   tropical_dawn: {
     label: 'Selva tropical',
-    terrainTint: '#e3f1d0',
+    terrainTint: '#f0ffe8',
     rockTint: '#63795a',
     foliage: ['#17633d', '#23834b', '#49a85e', '#91bf59'],
     accent: '#f4c95d',
