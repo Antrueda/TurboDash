@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - expansion/etapa-1-controles
+      - visual/biomes-track-polish
   workflow_dispatch:
 
 permissions:
