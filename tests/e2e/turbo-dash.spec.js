@@ -71,7 +71,14 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
     await page.getByTestId('start-race').click();
     await expect(page.locator('body')).toHaveAttribute('data-state', 'playing', { timeout: 15_000 });
     await expect(page.getByTestId('race-canvas-container').locator('canvas')).toBeVisible();
-    await page.waitForTimeout(1_000);
+
+    // Let the start countdown finish, then provide a deliberate throttle input.
+    // This keeps the evidence capture in actual driving rather than the "3, 2, 1" overlay.
+    await page.waitForTimeout(4_500);
+    await page.keyboard.down('ArrowUp');
+    await page.waitForTimeout(1_500);
+    await page.keyboard.up('ArrowUp');
+    await page.waitForTimeout(500);
 
     await page.screenshot({
       path: testInfo.outputPath('race-in-progress.png'),
