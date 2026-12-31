@@ -800,7 +800,6 @@ function buildBiomeScenery(
     aoMap: terrainSet.aoMap,
     aoMapIntensity: terrainSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(terrainSet.normalScale, terrainSet.normalScale),
-    color: 0xffffff,
     roughness: 1,
     metalness: 0,
   });
