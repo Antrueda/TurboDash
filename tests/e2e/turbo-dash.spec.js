@@ -108,6 +108,39 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
   }
 });
 
+test('all five biomes can be selected and rendered in the scene', async ({ page }, testInfo) => {
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
+
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('title-overlay')).toBeVisible();
+  const canvas = page.getByTestId('race-canvas-container').locator('canvas');
+  await expect(canvas).toBeVisible();
+
+  const biomeTracks = [
+    { id: 'circuito-relampago', name: 'coastal' },
+    { id: 'nebulosa-bruma', name: 'starry' },
+    { id: 'caldera-roja', name: 'volcanic' },
+    { id: 'cumbre-boreal', name: 'alpine' },
+    { id: 'espiral-esmeralda', name: 'tropical' },
+  ];
+
+  for (const entry of biomeTracks) {
+    const selector = page.locator(`[data-track-id="${entry.id}"]`);
+    await selector.scrollIntoViewIfNeeded();
+    await selector.click();
+    await page.waitForTimeout(1_200);
+    await expect(canvas).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`biome-${entry.name}.png`),
+      fullPage: true,
+      animations: 'disabled',
+    });
+  }
+
+  expect(pageErrors, 'Biome scene changes should not throw browser errors').toEqual([]);
+});
+
 test('mobile viewport can open the menu and start a race', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/', { waitUntil: 'domcontentloaded' });
