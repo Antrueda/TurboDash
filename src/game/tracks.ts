@@ -99,8 +99,14 @@ export function buildTrackFromControlPoints(params: {
 }): TrackDef {
   const vectors = params.points.map((p) => new THREE.Vector3(p.pos[0], p.pos[1], p.pos[2]));
   const curve = new THREE.CatmullRomCurve3(vectors, true, 'catmullrom', 0.45);
-  const sampleCount = 360;
   const totalLength = curve.getLength();
+  // Keep the ribbon dense on longer circuits without creating an unbounded
+  // physics/geometry workload on mobile devices.
+  const sampleCount = THREE.MathUtils.clamp(Math.ceil(totalLength / 2), 360, 720);
+  // Three.js computes a closed, parallel-transport frame field. Unlike a
+  // world-up cross product, it remains well-defined through steep crests,
+  // near-vertical sections and loop-like track segments.
+  const trackFrames = curve.computeFrenetFrames(sampleCount, true);
 
   const bankAtT = (t: number): number => {
     const n = params.points.length;
@@ -114,20 +120,13 @@ export function buildTrackFromControlPoints(params: {
   };
 
   const samples: TrackPointSample[] = [];
-  const worldUp = new THREE.Vector3(0, 1, 0);
 
   for (let i = 0; i < sampleCount; i++) {
     const t = i / sampleCount;
     const pos = curve.getPointAt(t);
-    const tan = curve.getTangentAt(t).normalize();
-
-    const flatRight = new THREE.Vector3().crossVectors(tan, worldUp);
-    if (flatRight.lengthSq() < 1e-5) {
-      flatRight.set(1, 0, 0);
-    } else {
-      flatRight.normalize();
-    }
-    const baseUp = new THREE.Vector3().crossVectors(flatRight, tan).normalize();
+    const tan = trackFrames.tangents[i].clone().normalize();
+    const flatRight = trackFrames.binormals[i].clone().normalize();
+    const baseUp = trackFrames.normals[i].clone().normalize();
 
     const bankRad = bankAtT(t);
     const right = flatRight.clone().applyAxisAngle(tan, bankRad).normalize();

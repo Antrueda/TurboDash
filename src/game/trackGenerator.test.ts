@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateRandomTrackBlueprint } from './trackGenerator';
-import { buildCustomTrack } from './tracks';
+import { buildCustomTrack, buildTrackFromControlPoints } from './tracks';
 import type { CustomTrackBlueprint, TrackBiome, TrackRouteStyle } from './types';
 
 test('Epic generated circuits are larger and expose more control points than long circuits', () => {
@@ -161,5 +161,60 @@ test('Seeded track generation is deterministic across biome, route, and obstacle
   assert.deepEqual(
     generateRandomTrackBlueprint(options),
     generateRandomTrackBlueprint(options),
+  );
+});
+
+test('Steep track sections keep a continuous orthonormal road frame', () => {
+  const track = buildTrackFromControlPoints({
+    id: 'test-steep-frame',
+    name: 'Steep Frame Regression',
+    subtitle: 'Test',
+    biome: 'alpine_snow',
+    routeStyle: 'spiral',
+    totalLaps: 1,
+    halfWidth: 8.5,
+    points: [
+      { pos: [0, 4, 30], bankDeg: 0 },
+      { pos: [0, 30, 29], bankDeg: 12 },
+      { pos: [2, 46, 5], bankDeg: 18 },
+      { pos: [0, 30, -29], bankDeg: 12 },
+      { pos: [-2, 4, -30], bankDeg: -8 },
+      { pos: [-1, -14, 0], bankDeg: -12 },
+    ],
+    boostFractions: [],
+    rampFractions: [],
+    itemClusters: [],
+    skyColor: '#b9d8e9',
+    fogColor: '#dbeaf2',
+    accentHex: '#38bdf8',
+  });
+
+  let minimumAdjacentRightDot = 1;
+  for (let i = 0; i < track.samples.length; i++) {
+    const sample = track.samples[i];
+    const next = track.samples[(i + 1) % track.samples.length];
+    const tangent = [sample.tx, sample.ty, sample.tz];
+    const right = [sample.rx, sample.ry, sample.rz];
+    const up = [sample.ux, sample.uy, sample.uz];
+    const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const length = (v: number[]) => Math.hypot(v[0], v[1], v[2]);
+
+    assert.ok(tangent.every(Number.isFinite));
+    assert.ok(right.every(Number.isFinite));
+    assert.ok(up.every(Number.isFinite));
+    assert.ok(Math.abs(length(tangent) - 1) < 1e-4);
+    assert.ok(Math.abs(length(right) - 1) < 1e-4);
+    assert.ok(Math.abs(length(up) - 1) < 1e-4);
+    assert.ok(Math.abs(dot(tangent, right)) < 1e-4);
+    assert.ok(Math.abs(dot(tangent, up)) < 1e-4);
+    assert.ok(Math.abs(dot(right, up)) < 1e-4);
+
+    const nextRight = [next.rx, next.ry, next.rz];
+    minimumAdjacentRightDot = Math.min(minimumAdjacentRightDot, dot(right, nextRight));
+  }
+
+  assert.ok(
+    minimumAdjacentRightDot > 0.25,
+    `Expected no sudden lateral-frame flip, minimum adjacent dot was ${minimumAdjacentRightDot}`,
   );
 });

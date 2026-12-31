@@ -150,7 +150,9 @@ export function chooseTerrainLodTier(
 
 /** Geometry resolution per tier; software rendering receives a smaller cap. */
 export function getTerrainLodSegments(tier: TerrainLodTier, lowQuality = false): number {
-  const fullQualitySegments = tier === 'high' ? 24 : tier === 'medium' ? 12 : 6;
+  // Denser foreground topology reduces the broad triangular facets visible
+  // around the road while retaining two cheaper variants for distant sectors.
+  const fullQualitySegments = tier === 'high' ? 32 : tier === 'medium' ? 16 : 8;
   return lowQuality
     ? Math.max(4, Math.floor(fullQualitySegments / 2))
     : fullQualitySegments;
@@ -188,9 +190,9 @@ interface TerrainLandscapeProfile {
 
 const LANDSCAPE_PROFILES: Record<TerrainLandscapeStyle, TerrainLandscapeProfile> = {
   'coastal-river-valley': {
-    seed: 211, baseHeight: 0.8, broadAmplitude: 3.2, middleAmplitude: 1.4,
-    detailAmplitude: 0.45, ridgeAmplitude: 0.55, trackClearance: 0.8,
-    trackBlendDistance: 18, isCoastal: true,
+    seed: 211, baseHeight: 1.0, broadAmplitude: 4.8, middleAmplitude: 2.25,
+    detailAmplitude: 0.6, ridgeAmplitude: 1.05, trackClearance: 0.8,
+    trackBlendDistance: 22, isCoastal: true,
     cliffAmplitude: 0, craterDepth: 0,
   },
   'coastal-cliffs': {

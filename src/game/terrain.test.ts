@@ -86,11 +86,11 @@ test('terrain LOD hysteresis avoids rapid changes near tier boundaries', () => {
 });
 
 test('software-compatible terrain uses reduced geometry for every tier', () => {
-  assert.equal(getTerrainLodSegments('high'), 24);
-  assert.equal(getTerrainLodSegments('medium'), 12);
-  assert.equal(getTerrainLodSegments('low'), 6);
-  assert.equal(getTerrainLodSegments('high', true), 12);
-  assert.equal(getTerrainLodSegments('medium', true), 6);
+  assert.equal(getTerrainLodSegments('high'), 32);
+  assert.equal(getTerrainLodSegments('medium'), 16);
+  assert.equal(getTerrainLodSegments('low'), 8);
+  assert.equal(getTerrainLodSegments('high', true), 16);
+  assert.equal(getTerrainLodSegments('medium', true), 8);
   assert.equal(getTerrainLodSegments('low', true), 4);
 });
 

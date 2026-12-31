@@ -71,7 +71,17 @@ test('menu, optimized karts and race render without runtime errors', async ({ pa
     await page.getByTestId('start-race').click();
     await expect(page.locator('body')).toHaveAttribute('data-state', 'playing', { timeout: 15_000 });
     await expect(page.getByTestId('race-canvas-container').locator('canvas')).toBeVisible();
-    await page.waitForTimeout(1_000);
+
+    // Wait until the HUD countdown has actually appeared and then detached.
+    // toBeHidden alone would also pass before the HUD mounts; a fixed delay is
+    // unreliable while the 3D scene is still initializing.
+    const countdown = page.getByTestId('countdown-banner');
+    await expect(countdown).toBeVisible({ timeout: 20_000 });
+    await expect(countdown).toBeHidden({ timeout: 20_000 });
+    await page.keyboard.down('ArrowUp');
+    await page.waitForTimeout(2_000);
+    await page.keyboard.up('ArrowUp');
+    await page.waitForTimeout(500);
 
     await page.screenshot({
       path: testInfo.outputPath('race-in-progress.png'),
