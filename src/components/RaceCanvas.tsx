@@ -1764,11 +1764,14 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
             ? { 0: { input: inputRef.current }, 1: { input: input2Ref.current } }
             : inputRef.current;
 
+        // Use the same bounded, positive simulation step as the render loop.
+        // Passing rawDt directly can be zero at timer-resolution boundaries and
+        // leave the pre-race countdown stuck even while frames continue rendering.
         const events = stepRaceSimulation(
           raceState,
           simInput,
           currentSettings,
-          Math.min(rawDt, 0.25),
+          dt,
           false,
         );
         inputRef.current.useItemPressed = false;
