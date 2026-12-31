@@ -530,7 +530,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               data-testid="start-race"
               data-start="true"
               onClick={onStartRace}
-              className="sticky bottom-0 z-10 w-full py-3.5 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 active:translate-y-0.5 text-white font-display font-black text-lg tracking-wide flex items-center justify-center gap-2.5 shadow-[0_4px_0_#9a3412,0_-12px_24px_rgba(2,6,23,0.85)] transition-all focus-visible:outline-2 focus-visible:outline-white"
+              className="w-full py-3.5 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 active:translate-y-0.5 text-white font-display font-black text-lg tracking-wide flex items-center justify-center gap-2.5 shadow-[0_4px_0_#9a3412,0_-12px_24px_rgba(2,6,23,0.85)] transition-all focus-visible:outline-2 focus-visible:outline-white"
             >
               <Play className="w-5 h-5 fill-current" />
               <span>{playMode === 'local' ? '¡CORRER 2 JUGADORES!' : '¡A CORRER!'}</span>

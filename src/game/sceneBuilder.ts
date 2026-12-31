@@ -15,6 +15,7 @@ import {
   RIVER_TERRAIN_BANK_HALF_WIDTH,
 } from './riverGeometry';
 import { sampleTrackAtS } from './tracks';
+import { buildBiomeSignatureScenery, getBiomeArtProfile } from './biomeScenery';
 import { getSurfaceMaps, getTerrainMaps, getTrackSurfaceMaps, getWaterMaps } from './textures';
 import {
   chooseTerrainLodTier,
@@ -625,6 +626,7 @@ function buildBiomeScenery(
   updateWaterCaustics: (time: number) => void;
 } {
   const isNight = track.biome === 'starry_night';
+  const biomeArt = getBiomeArtProfile(track.biome);
   const samples = track.samples;
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
@@ -791,13 +793,13 @@ function buildBiomeScenery(
   const terrainRockSet = getSurfaceMaps('rock', track.biome, pbrOpts);
   const terrainBankSet = getSurfaceMaps('sand', track.biome, pbrOpts);
   const terrainMat = new THREE.MeshStandardMaterial({
+    color: biomeArt.terrainTint,
     map: terrainSet.map,
     normalMap: terrainSet.normalMap,
     roughnessMap: terrainSet.roughnessMap,
     aoMap: terrainSet.aoMap,
     aoMapIntensity: terrainSet.aoMap ? 0.72 : 1,
     normalScale: new THREE.Vector2(terrainSet.normalScale, terrainSet.normalScale),
-    color: 0xffffff,
     roughness: 1,
     metalness: 0,
   });
@@ -1537,15 +1539,15 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
   const markerCount = Math.min(56, Math.floor(samples.length / 7));
   const markerGeo = new THREE.CylinderGeometry(0.16, 0.23, 1.35, 6);
   const markerMat = new THREE.MeshStandardMaterial({
-    color: isNight ? '#1e293b' : '#334155',
+    color: biomeArt.rockTint,
     roughness: 0.72,
     metalness: 0.12,
   });
   const markerGlowGeo = new THREE.SphereGeometry(0.24, 8, 6);
   const markerGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    emissive: isNight ? '#38bdf8' : '#f97316',
-    emissiveIntensity: isNight ? 1.8 : 0.55,
+    emissive: biomeArt.emissive,
+    emissiveIntensity: isNight ? 1.8 : 0.72,
     roughness: 0.35,
   });
   const roadsidePosts = new THREE.InstancedMesh(markerGeo, markerMat, markerCount * 2);
@@ -2069,6 +2071,19 @@ roughnessFactor = mix( roughnessFactor, mix( turboRockRoughness, turboBankRoughn
     group.add(planet, orbit);
     disposables.push(planetGeo, planetMat, orbitGeo, orbitMat);
   }
+
+  // A shared biome art profile drives the signature dressing layer. All
+  // additional props are instanced, kept outside the road clearance envelope
+  // and deliberately excluded from collision/physics data.
+  disposables.push(...buildBiomeSignatureScenery({
+    biome: track.biome,
+    group,
+    maxTrackExtent,
+    trackHalfWidth: track.halfWidth,
+    isClearOfTrack,
+    terrainHeightAt,
+    reducedQuality: reducedPropBudget,
+  }));
 
   return { waterMat, coastalWater, ferrisWheel, skyDomeMat, starMat, beamMat, sunMat, updateTerrainLod, updateWaterCaustics };
 }
